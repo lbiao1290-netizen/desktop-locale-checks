@@ -1,0 +1,355 @@
+name: Universal Windows language installer
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/windows-universal.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+            url: windows-x64/Antigravity-x64.exe
+            sha: 18a2027706dbf7f556fbfaea71ad50f1cc8cb9508d4b10d3b2ae698a9f8f053e
+          - os: windows-11-arm
+            arch: arm64
+            url: windows-arm/Antigravity-arm64.exe
+            sha: 53eb2b15062a7cbadc49f89f439746f0edb234ba7c3aa5a9ea841b67eef1ee38
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Verify official build and published sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne '${{ matrix.arch }}'){throw 'Unexpected OS'}
+          Invoke-WebRequest 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.1-6030960702128128/${{ matrix.url }}' -OutFile vendor.exe
+          if((Get-FileHash vendor.exe).Hash -ne '${{ matrix.sha }}'){throw 'Wrong installer'}
+          if((Get-AuthenticodeSignature vendor.exe).Status -ne 'Valid'){throw 'Invalid signature'}
+          7z x vendor.exe -oouter '-ir!app-*.7z' -y | Out-Null
+          $inner=Get-ChildItem outer -Recurse -Filter 'app-*.7z'
+          7z x $inner.FullName -oclient -y | Out-Null
+          if((Get-AuthenticodeSignature ./client/Antigravity.exe).Status -ne 'Valid'){throw 'Invalid signed program'}
+          Invoke-WebRequest 'https://codeload.github.com/yiheng8023/antigravity-chinese/zip/refs/tags/v3.3.73' -OutFile language.zip
+          if((Get-FileHash language.zip).Hash -ne '3FD0A62B0EE03273294F35F07ECDC0C2B7528BB634AFEBEB94D824A0A367B4BA'){throw 'Source changed'}
+          Expand-Archive language.zip -DestinationPath src
+          Copy-Item -LiteralPath src/antigravity-chinese-3.3.73 -Destination ag-src -Recurse
+      - name: Build exact localized resources
+        shell: pwsh
+        run: |
+          @'
+          'use strict'
+          const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path')
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex')
+          const src=p=>fs.readFileSync('ag-src/'+p,'utf8')
+          const manifest=src('docs/maintenance/antigravity-2.41.1.md')
+          const b=fs.readFileSync('client/resources/app.asar')
+          assert.equal(sha(b),'e9b27e4583b0809d7a9b209b09553bb65b31beb0e8b9ebc1857ca0a85fe1f123')
+
+          const original=b.readUInt32LE(4)+8
+          const head=JSON.parse(b.subarray(16,16+b.readUInt32LE(12)))
+          const files={}
+          function walk(h,p=''){
+           for(const [key,file] of Object.entries(h)){
+             if(file.files)walk(file.files,p+key+'/')
+             else if(!file.unpacked && file.offset!==undefined)files[p+key]=file
+           }
+          }
+          walk(head.files)
+          const load=n=>{const f=files[n],start=original+Number(f.offset);return b.subarray(start,start+f.size)}
+          assert.equal(JSON.parse(load('package.json')).version,'2.41.1')
+          const runtime=src('core/i18n-runtime.js'),dictionary=src('dict/zh-CN.json')
+          const plugin=src('core/official-plugin-description-source.js')
+          const published=src('dist/zh-CN.bundle.json')
+          for(const s of [runtime,published,plugin])assert(manifest.includes(sha(s)),sha(s))
+          const catalog=JSON.parse(published)
+          assert.deepEqual(JSON.parse(dictionary),{exact:catalog.exact,patterns:catalog.patterns})
+          const dict=JSON.parse(dictionary)
+          dict.officialPluginDescriptions=JSON.parse(src('dict/scoped/official-plugin-descriptions.json'))
+          const uiScript=';(()=>{\nif(window.top!==window||location.hostname!=="127.0.0.1"||!["http:","https:"].includes(location.protocol))return;\nwindow.__AGY_I18N_DATA__='+JSON.stringify(dict)+';\n'+runtime+'\n})();\n'
+          const attach=plugin.slice(plugin.indexOf('function installOfficial'),plugin.indexOf('module.exports')).trim()
+          const sourceCheck='('+attach+')('+JSON.stringify(dict.officialPluginDescriptions)+');'
+          const extra=uiScript+';if(window.top===window&&location.hostname==="127.0.0.1"&&["http:","https:"].includes(location.protocol)){require("electron").webFrame.executeJavaScript('+JSON.stringify(sourceCheck)+').catch(()=>{});}\n'
+          const cli=src('cli.js')
+          const methods=cli.slice(cli.indexOf('function patchMenuFile('),cli.indexOf('function runPreflightCheck('))
+          assert(!/\b(?:require|execSync|spawn|fetch|eval|Function|process)\b\s*[(.]/.test(methods))
+          const patches={ 'menu.js':'Menu','ipcHandlers.js':'IpcHandlers','ideInstall/wizardHtml.js':'IdeWizard','updater.js':'Updater','main.js':'Main','tray.js':'Tray','wsl.js':'Wsl','provisionSplash.js':'ProvisionSplash' }
+          const modified={'dist/preload.js':Buffer.concat([load('dist/preload.js'),Buffer.from('\n'+extra)])}
+          for(const [name,action]of Object.entries(patches)){
+           const n='dist/'+name
+           if(!files[n])continue
+           const s=load(n).toString()
+           const ctx=vm.createContext({text:s,dictionary},{codeGeneration:{strings:false,wasm:false}})
+           const transformed=vm.runInContext('const DICT_PATH="dict";const fs={readFileSync:p=>p===DICT_PATH?dictionary:text,writeFileSync:(p,s)=>{text=s},existsSync:()=>true};const patchSwarmFrames=s=>s;'+methods+'\npatch'+action+'File("i18n");text',ctx,{timeout:2200})
+           if(transformed!==s)modified[n]=Buffer.from(transformed)
+          }
+          for(const [k,v]of Object.entries(modified)){
+           new vm.Script(v.toString())
+           console.log(k,v.length-load(k).length)
+          }
+          const order=Object.keys(files).sort((a,b)=>Number(files[a].offset)-Number(files[b].offset))
+          let offset=0
+          const pieces=[]
+          for(const k of order){
+           const file=files[k]
+           const before=load(k),after=modified[k]||before
+           if(file.integrity)assert.equal(file.integrity.hash,sha(before))
+           if(modified[k]){
+            assert.equal(file.integrity.algorithm,'SHA256')
+            assert(after.length<file.integrity.blockSize)
+            file.size=after.length
+            file.integrity.hash=sha(after)
+            file.integrity.blocks=[sha(after)]
+           }
+           file.offset=String(offset);offset+=after.length
+           pieces.push(after)
+          }
+          const bytes=Buffer.from(JSON.stringify(head)),len=(bytes.length+3)&~3,chunk=Buffer.alloc(16+len)
+          ;[4,8+len,4+len,bytes.length].forEach((n,i)=>chunk.writeUInt32LE(n,4*i))
+          bytes.copy(chunk,16)
+          const output=Buffer.concat([chunk,...pieces])
+          fs.writeFileSync('ag-zh.asar',output)
+          fs.writeFileSync('ag-ui.js',uiScript)
+          fs.writeFileSync('ag-plan.json',JSON.stringify({from:sha(b),to:sha(output),modified:Object.keys(modified),size:output.length},null,2))
+          console.log(output.length,sha(output))
+
+          '@ | Set-Content -Encoding utf8 build.cjs
+          node build.cjs
+          if($LASTEXITCODE){throw 'Resource check failed'}
+          if((Get-FileHash ag-zh.asar).Hash -ne '27f8e4d5fdfb6921104e91e7609db381cde940dc6c31446242cd50e4eab33cb1'){throw 'Not the tested language build'}
+      - name: Compile one managed x64 and ARM64 installer and run exact resource tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          from pathlib import Path
+          import struct,hashlib,json,difflib,os
+          os.chdir(Path(__file__).parent)
+          b1=Path('client/resources/app.asar').read_bytes()
+          b2=Path('ag-zh.asar').read_bytes()
+          plan=json.loads(Path('ag-plan.json').read_bytes())
+          def build(b):
+           head=json.loads(b[16:16+struct.unpack_from('<I',b,12)[0]])
+           start=8+struct.unpack_from('<I',b,4)[0]
+           files={'_header':(0,start)}
+           def walk(h,p=''):
+            for k,f in h.items():
+             if 'files' in f:walk(f['files'],p+k+'/')
+             elif 'offset'in f and not f.get('unpacked'):files[p+k]=(start+int(f['offset']),f['size'])
+           walk(head['files'])
+           return files
+          f1,f2=build(b1),build(b2)
+          assert set(f1)==set(f2)
+          # Emit reference spans for old bytes. Only localized text, metadata changes and new MIT strings are distributed.
+          patches=[]
+          def emit(pos,length,added=b''):
+           if length==0 and not added:return
+           if patches and patches[-1][0]+patches[-1][1]==pos and not patches[-1][2]:
+            last=patches.pop();patches.append((last[0],last[1]+length,added))
+           else:patches.append((pos,length,added))
+          def compare(x,y,offset):
+           i=j=0
+           for a,m,n in difflib.SequenceMatcher(None,x,y,autojunk=True).get_matching_blocks():
+            if m!=j:emit(offset+i,0,y[j:m])
+            if n:emit(offset+a,n)
+            i=a+n;j=m+n
+          def compareLines(x,y,offset):
+           import itertools
+           a=x.splitlines(keepends=True);b=y.splitlines(keepends=True)
+           left=list(itertools.accumulate([0]+list(map(len,a))))
+           right=list(itertools.accumulate([0]+list(map(len,b))))
+           for op,i,z,j,r in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if op=='equal':emit(offset+left[i],left[z]-left[i])
+            elif op!='delete':compare(x[left[i]:left[z]],y[right[j]:right[r]],offset+left[i])
+          for key,(start,length)in sorted(f2.items(),key=lambda v:v[1][0]):
+           pos,amount=f1[key]
+           x=b1[pos:pos+amount];y=b2[start:start+length]
+           if x==y:emit(pos,amount);continue
+           assert key=='_header'or key in plan['modified'],key
+           if key=='_header':
+            import re
+            def tokens(t):return re.findall(rb'[^,{}]+|[{},]',t)
+            a,c=tokens(x),tokens(y)
+            assert b''.join(a)==x and b''.join(c)==y
+            from itertools import accumulate
+            s=list(accumulate([0]+list(map(len,a))))
+            for op,i,z,j,r in difflib.SequenceMatcher(None,a,c,autojunk=True).get_opcodes():
+             if op=='equal':emit(s[i],s[z]-s[i])
+             elif op!='delete':emit(0,0,b''.join(c[j:r]))
+           elif y.startswith(x):emit(pos,len(x),y[len(x):])
+           else: compareLines(x,y,pos)
+          result=b''.join(b1[o:o+n]+t for o,n,t in patches)
+          if result!=b2:
+           k=next((i for i,(a,b)in enumerate(zip(result,b2))if a!=b),len(result))
+           print(k,len(result),len(b2),result[k:k+40],b2[k:k+40],[(n,c,d)for n,(c,d)in f2.items()if c<=k<c+d][:1])
+           raise ValueError('mismatch')
+          raw=b''.join(struct.pack('<iii',pos,n,len(t))+t for pos,n,t in patches)
+          Path('locale.bin').write_bytes(raw)
+          print(len(patches),len(raw),sum(len(t)for _,_,t in patches),hashlib.sha256(raw).hexdigest())
+          '@ | Set-Content -Encoding utf8 delta.py
+          python delta.py
+          if($LASTEXITCODE -or (Get-FileHash locale.bin).Hash -ne '63D50C869ED7A4D59C5795608583C71642AFA24ED8DAC44BD191470A556434B3'){throw 'Resource diff mismatch'}
+          @'
+          using System;
+          using System.IO;
+          using System.Text;
+          using System.Diagnostics;
+          using System.Security.Cryptography;
+          using System.Reflection;
+          using System.Windows.Forms;
+          [assembly:AssemblyVersion("1.1.0.0")]
+          [assembly:AssemblyTitle("云栈 API · Antigravity 2.41.1 简体中文")]
+          namespace CloudLocale {
+           public static class Language {
+            public const string Original="e9b27e4583b0809d7a9b209b09553bb65b31beb0e8b9ebc1857ca0a85fe1f123";
+            public const string Chinese="27f8e4d5fdfb6921104e91e7609db381cde940dc6c31446242cd50e4eab33cb1";
+            const string VendorArm="2d135c9551a6d3719cac19bffc5467106d7919d4253b4bb527e31fc5411b3656";
+            const string Vendor="5a0abfa550c7d39c2bab3bee5442dc98cddcff74051d1a4482dc2bd644296cb4";
+            public const string Backup="app.asar.cloudlocale-2411.original";
+            public static string Hash(byte[] data){using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant();}
+            public static string VendorHash(string file){
+              using(var sha=SHA256.Create())using(var stream=File.OpenRead(file))return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
+            }
+            static void Check(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+            static bool Plain(string f){return (File.GetAttributes(f)&FileAttributes.ReparsePoint)==0;}
+            static string Archive(string root){
+             string dir=Path.GetFullPath(root);
+             Check(Path.IsPathRooted(root)&&!dir.StartsWith(@"\\")&&new DriveInfo(Path.GetPathRoot(dir)).DriveType==DriveType.Fixed,"请选择本机的安装目录。");
+             var parent=new DirectoryInfo(Path.Combine(dir,"resources"));
+             for(var item=parent;item!=null;item=item.Parent)Check(item.Exists&&Plain(item.FullName),"请使用普通安装目录。");
+             return Path.Combine(parent.FullName,"app.asar");
+            }
+            static byte[] Load(string path){
+             Check(File.Exists(path)&&Plain(path)&&new FileInfo(path).Length<=11000000,"未找到匹配的资源文件。");
+             return File.ReadAllBytes(path);
+            }
+            static void Closed(){
+             foreach(var proc in Process.GetProcessesByName("Antigravity")){
+              using(proc)if(!proc.HasExited)throw new InvalidOperationException("请保存工作并从托盘完全退出 Antigravity 后重试。");
+             }
+            }
+            static byte[] Translate(byte[] src){
+             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("zh.bin"))
+             using(var input=new BinaryReader(stream))
+             using(var output=new MemoryStream()){
+              while(stream.Position<stream.Length){
+               int pos=input.ReadInt32(),n=input.ReadInt32(),length=input.ReadInt32();
+               Check(pos>=0&&n>=0&&pos<=src.Length-n&&length>=0&&length<=stream.Length-stream.Position&&output.Length+n+length<=8539555,"语言数据损坏。");
+               output.Write(src,pos,n);output.Write(input.ReadBytes(length),0,length);
+              }
+              var b=output.ToArray();Check(Hash(b)==Chinese,"中文资源校验失败。");return b;
+             }
+            }
+            public static string Architecture(string root){
+             Archive(root);
+             string exe=Path.Combine(root,"Antigravity.exe");
+             Check(File.Exists(exe)&&Plain(exe),"请先选择官方客户端的安装目录。");
+             var n=new FileInfo(exe).Length;
+             if(n==246746776&&VendorHash(exe)==Vendor)return "x64";
+             if(n==227053208&&VendorHash(exe)==VendorArm)return "ARM64";
+             throw new InvalidOperationException("未匹配 Windows x64 或 ARM64 的官方 Antigravity 桌面版 2.41.1。");
+            }
+            public static bool Installed(string root){
+             var path=Archive(root);var h=Hash(Load(path));
+             Check(h==Original||h==Chinese,"仅支持未修改的 Antigravity 桌面版 2.41.1。其他客户端、版本或补丁请勿混用。");
+             Architecture(root);
+             return h==Chinese;
+            }
+            public static void Change(string root,bool restore){
+             Closed();
+             bool current=Installed(root);
+             Check(current==restore,restore?"当前已是原版。":"当前已经汉化。");
+             var path=Archive(root);var backup=Path.Combine(Path.GetDirectoryName(path),Backup);
+             var source=Load(path);
+             Check(Hash(source)==(restore?Chinese:Original),"资源已变化，请重新打开。");
+             bool keep=File.Exists(backup);
+             if(restore||keep)Check(Hash(Load(backup))==Original,"原版备份缺失或不匹配，请使用原厂安装包修复。");
+             byte[] target=restore?Load(backup):Translate(source);
+             string expected=restore?Original:Chinese;
+             Check(Hash(target)==expected,"目标文件不匹配。");
+             string stage=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+             bool own=false;
+             try{
+              using(var s=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None)){own=true;s.Write(target,0,target.Length);s.Flush(true);}
+              Check(Hash(Load(stage))==expected,"写入校验失败。");
+              Closed();
+              if(!keep&&!restore)File.Copy(path,backup,false);
+              Check(Hash(Load(backup))==Original&&Hash(Load(path))==Hash(source),"原版或备份发生变化，已中止。");
+              File.Replace(stage,path,null);own=false;
+              Check(Hash(Load(path))==expected,"写入后文件发生变化。请核对客户端版本。");
+             }finally{if(own&&File.Exists(stage))File.Delete(stage);}
+            }
+           }
+           class Program {
+            const string Caption="云栈 API · Antigravity 简体中文";
+            [STAThread]static void Main(){
+             Application.EnableVisualStyles();
+             try{
+              string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Antigravity");
+              if(!File.Exists(Path.Combine(dir,"Antigravity.exe"))){
+               using(var dlg=new FolderBrowserDialog()){dlg.ShowNewFolderButton=false;dlg.Description="选择含 Antigravity.exe 的 2.41.1 安装目录";if(dlg.ShowDialog()!=DialogResult.OK)return;dir=dlg.SelectedPath;}
+              }
+              bool restore=Language.Installed(dir);string op=restore?"恢复原版":"安装简体中文";
+              if(MessageBox.Show("Antigravity 2.41.1  ·  Windows "+Language.Architecture(dir)+"\n"+dir+"\n\n请保存工作并从托盘退出客户端。\n"+(restore?"将从已校验的备份还原。":"将备份并替换本机 app.asar 界面资源，保留原厂程序。")+"\n\n确认"+op+"？",Caption,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+              Language.Change(dir,restore);
+              MessageBox.Show(op+"完成，请重新打开客户端。"+(restore?"":"\n再次运行本工具可恢复原版。"),Caption);
+             }catch(InvalidOperationException e){MessageBox.Show(e.Message,Caption);}
+              catch(Exception){MessageBox.Show("未完成，请检查目录、文件权限和磁盘空间。请保留原版备份，无需更改系统保护设置。",Caption);}
+            }
+           }
+          }
+          '@ | Set-Content -Encoding utf8 AntigravityZh.cs
+          @'
+          using System;
+          using System.IO;
+          using CloudLocale;
+          class CheckInstall {
+           static void Main(string[] mode) {
+            string dir=Path.GetFullPath("client");
+            string kind=Language.Architecture(dir);
+            if(!String.Equals(kind,mode[0],StringComparison.OrdinalIgnoreCase))throw new Exception("Incorrect architecture");
+            bool restore=mode[1]=="restore";
+            if(Language.Installed(dir)!=restore)throw new Exception("Unexpected initial state");
+            Language.Change(dir,restore);
+            if(Language.Installed(dir)==restore)throw new Exception("Operation failed");
+            Console.WriteLine("Verified "+kind+" "+mode[1]);
+           }
+          }
+          '@ | Set-Content -Encoding utf8 CheckInstall.cs
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if(!(Test-Path $csc)){$csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'}
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:locale.bin,zh.bin /out:YunZhan-Antigravity.exe AntigravityZh.cs
+          if($LASTEXITCODE){throw 'Build failed'}
+          & $csc /nologo /target:exe /platform:anycpu /optimize+ /codepage:65001 /r:YunZhan-Antigravity.exe /out:CheckInstall.exe CheckInstall.cs
+          if($LASTEXITCODE){throw 'Build failed'}
+      - name: Check startup and recovery on a disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $res=(Resolve-Path client/resources/app.asar).Path
+          $exe=(Resolve-Path client/Antigravity.exe).Path
+          Copy-Item $res original.asar
+          & ./CheckInstall.exe '${{ matrix.arch }}' install
+          if($LASTEXITCODE -or (Get-FileHash $res).Hash -ne (Get-FileHash ag-zh.asar).Hash){throw 'Cannot install'}
+          $profileDir=Join-Path $env:RUNNER_TEMP 'locale-only'
+          $proc=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "--user-data-dir=$profileDir" -WindowStyle Hidden -PassThru
+          try{
+            Start-Sleep -Seconds 28
+            if($proc.HasExited){throw 'Application exited early'}
+            if(!(Get-Process language_server -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq (Join-Path (Split-Path $exe) 'resources/bin/language_server.exe')})){throw 'No application backend started'}
+            if(!(Get-Process Antigravity -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $exe -and $_.Id -ne $proc.Id})){throw 'No child processes'}
+            Write-Output 'Application and backend started. No account or interactive UI check.'
+          } finally {
+            if(!$proc.HasExited){$proc.Kill($true);$proc.WaitForExit()}
+            Start-Sleep -Seconds 3
+            & ./CheckInstall.exe '${{ matrix.arch }}' restore
+            if($LASTEXITCODE){throw 'Cannot restore'}
+            if((Get-FileHash $res).Hash -ne 'e9b27e4583b0809d7a9b209b09553bb65b31beb0e8b9ebc1857ca0a85fe1f123'){throw 'Restore mismatch'}
+            if((Get-AuthenticodeSignature $exe).Status -ne 'Valid'){throw 'Signature changed'}
+          }
