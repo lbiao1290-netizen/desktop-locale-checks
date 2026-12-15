@@ -1,0 +1,48 @@
+name: Windows locale 1.3.1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-11-arm, cpu: arm64}
+          - {os: windows-2025, cpu: x64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check independent source archive
+        shell: pwsh
+        run: |
+          $zip = Join-Path $PWD 'source.zip'
+          [IO.File]::WriteAllBytes($zip,[Convert]::FromBase64String((Get-Content -Raw desktop-locale-checks.zip.b64)))
+          if ((Get-FileHash $zip).Hash -ne 'f4438dc8dacaae75d6af41c61a11edfe619fdfc2d9f1f7fe750702c8ecbdd539') {throw 'Source mismatch'}
+          Expand-Archive -LiteralPath $zip -DestinationPath source
+      - name: Add the two reviewed MSIX builds and verify release sources
+        working-directory: source/tools/codex-locale/win
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs')
+          const hashes = {
+            x64: '3037e1c0b361f13e5150af8fc0d64c103a85c821971f241eaa36a46a83ef8023',
+            arm64: '7e5464eee21b549cad282300930ac2c464416f63ae16f08c3d83f669d708ea96'
+          }
+          const additions = Object.entries(hashes).map(([cpu,sha])=>'        {"'+cpu+'/26.1212.4238.0","'+sha+'"},\n').join('')
+          for(const [f,sha] of Object.entries({'Client.cs':'34ff16667f2a2c69c1777c07e0dc81f79c9d2618169ceac5c41327bb10bb70f0','Window.cs':'2d60f3b316e0ef68ff7b3e1d978ff688df12f4541fcd6270c3997cd2b7860a5d'})){
+            const src = fs.readFileSync(f,'utf8').replaceAll('\r\n','\n')
+            const updated = f==='Client.cs'?src.replace('        {"x64/26.1209', additions+'        {"x64/26.1209'):src.replaceAll('1.3.0 RC','1.3.1').replaceAll('1.3.0','1.3.1')
+            if(require('crypto').createHash('sha256').update(updated).digest('hex')!==sha)throw Error(f+' differs from release')
+            fs.writeFileSync(f,updated)
+          }
+          NODE
+      - name: Test Windows configuration, restoration and official signed MSIX
+        working-directory: source
+        shell: pwsh
+        run: ./qa/test-win.ps1 -Cpu '${{ matrix.cpu }}'
