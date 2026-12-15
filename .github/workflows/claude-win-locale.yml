@@ -19,6 +19,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Verify test sources
         shell: bash
         run: |
@@ -29,4 +33,6 @@ jobs:
       - name: Native backup, install, restore and startup
         working-directory: test
         shell: pwsh
-        run: ./win-ci.ps1
+        run: |
+          node --version
+          ./win-ci.ps1 2>errors.txt
