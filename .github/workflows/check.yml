@@ -28,7 +28,7 @@ jobs:
           const fs = require('fs')
           const data = Buffer.from(fs.readFileSync('desktop-locale-checks.zip.b64', 'utf8'), 'base64')
           const sha = require('crypto').createHash('sha256').update(data).digest('hex')
-          if (sha !== '448534860a2211d296bff4c59566fd87d5696ab6f7bac6e14a1ac55984a8a6fe') throw Error('Source digest mismatch')
+          if (sha !== 'f4438dc8dacaae75d6af41c61a11edfe619fdfc2d9f1f7fe750702c8ecbdd539') throw Error('Source digest mismatch')
           fs.writeFileSync('desktop-locale-checks.zip', data)
           NODE
       - name: Extract source on macOS
