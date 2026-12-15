@@ -1,0 +1,32 @@
+name: Claude 19.9903.1 win locale checks
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/claude-win-locale.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event.repository.private == false
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify test sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -d claude-win-test.b64 >test.zip
+          echo "c5878fa246d20fea35174dc4c7e0c96ddcc876319a1d74881b22f7b6204183d8  test.zip" | sha256sum -c -
+          unzip -q test.zip -d test
+      - name: Native backup, install, restore and startup
+        working-directory: test
+        shell: pwsh
+        run: ./win-ci.ps1
