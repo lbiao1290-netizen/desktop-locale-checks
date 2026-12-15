@@ -1,0 +1,41 @@
+name: macOS 26 locale checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-26, cpu: arm64}
+          - {os: macos-26-intel, cpu: x86_64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify and extract test source
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/base64 -D -i desktop-locale-checks.zip.b64 -o source.zip
+          echo '448534860a2211d296bff4c59566fd87d5696ab6f7bac6e14a1ac55984a8a6fe  source.zip' | shasum -a 256 -c -
+          unzip -q source.zip -d source
+      - name: Check system, shared parser and offline installer
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          node test-locale.mjs
+          node tools/codex-locale/web/build.mjs
+          node tools/codex-locale/web/test.mjs
+      - name: Check macOS configuration and signed application
+        working-directory: source
+        shell: bash
+        run: bash ./qa/test-mac.sh '${{ matrix.cpu }}'
