@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/base64 -D -i desktop-locale-checks.zip.b64 -o source.zip
-          echo '448534860a2211d296bff4c59566fd87d5696ab6f7bac6e14a1ac55984a8a6fe  source.zip' | shasum -a 256 -c -
+          echo 'f4438dc8dacaae75d6af41c61a11edfe619fdfc2d9f1f7fe750702c8ecbdd539  source.zip' | shasum -a 256 -c -
           unzip -q source.zip -d source
       - name: Check system, shared parser and offline installer
         working-directory: source
