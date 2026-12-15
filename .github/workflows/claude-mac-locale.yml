@@ -1,0 +1,32 @@
+name: Claude 19.9903.1 mac locale checks
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/claude-mac-locale.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event.repository.private == false
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify test sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -D -i claude-mac-test.b64 -o test.zip
+          echo "a6a6a2c7865d4b2b74e784ce257f720613aea1af66eecceab4aef2499ba8368f  test.zip" | shasum -a 256 -c -
+          unzip -q test.zip -d test
+      - name: Native backup, install, restore and startup
+        working-directory: test
+        shell: bash
+        run: bash mac-ci.sh
