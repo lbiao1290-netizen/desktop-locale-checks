@@ -33,7 +33,7 @@ jobs:
           python3 -m base64 -d claude-mac-test.b64 >base.zip
           python3 -m base64 -d mac-locale-kit.b64 >kit.zip
           echo 'a6a6a2c7865d4b2b74e784ce257f720613aea1af66eecceab4aef2499ba8368f  base.zip' | shasum -a 256 -c -
-          echo 'a5ef749387217f8996c73a2b9065e2bf09950e1b660fb4db80293de2ef0818be  kit.zip' | shasum -a 256 -c -
+          echo '4f86203bbe7f72620f3b156f89734be5900e08bd33c536dbf1d9a85e0f96b34c  kit.zip' | shasum -a 256 -c -
           python3 -m zipfile -e base.zip test
           python3 -m zipfile -e kit.zip test
       - name: Test Antigravity on original Mac distribution
