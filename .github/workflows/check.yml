@@ -1,0 +1,59 @@
+name: Desktop locale checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {os: macos-15, cpu: arm64}
+          - {os: macos-15-intel, cpu: x86_64}
+          - {os: windows-11-arm, cpu: arm64}
+          - {os: windows-2025, cpu: x64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check source integrity
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs')
+          const data = Buffer.from(fs.readFileSync('desktop-locale-checks.zip.b64', 'utf8'), 'base64')
+          const sha = require('crypto').createHash('sha256').update(data).digest('hex')
+          if (sha !== '448534860a2211d296bff4c59566fd87d5696ab6f7bac6e14a1ac55984a8a6fe') throw Error('Source digest mismatch')
+          fs.writeFileSync('desktop-locale-checks.zip', data)
+          NODE
+      - name: Extract source on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: unzip -q desktop-locale-checks.zip -d source
+      - name: Extract source on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath desktop-locale-checks.zip -DestinationPath source
+      - name: Test the configuration parser and offline installer
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          node test-locale.mjs
+          node tools/codex-locale/web/build.mjs
+          node tools/codex-locale/web/test.mjs
+      - name: Test native Windows and check signed MSIX
+        if: runner.os == 'Windows'
+        working-directory: source
+        shell: pwsh
+        run: ./qa/test-win.ps1 -Cpu '${{ matrix.cpu }}'
+      - name: Test native macOS and check signed app
+        if: runner.os == 'macOS'
+        working-directory: source
+        shell: bash
+        run: bash ./qa/test-mac.sh '${{ matrix.cpu }}'
