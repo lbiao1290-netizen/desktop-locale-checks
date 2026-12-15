@@ -1,0 +1,112 @@
+name: Mac ARM package and locale validation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/mac-universal.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.repository.private == false
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-latest, xcode-27]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify independent test sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -D -i desktop-locale-checks.zip.b64 -o release.zip
+          echo 'f4438dc8dacaae75d6af41c61a11edfe619fdfc2d9f1f7fe750702c8ecbdd539  release.zip' | shasum -a 256 -c -
+          unzip -q release.zip -d source
+      - name: Verify installed signed client and reversible language settings
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+          x86_64) echo 'Intel macOS testing Apple ARM client resources' ;;
+          arm64) echo 'Native ARM macOS testing Apple ARM client resources' ;;
+          *) exit 3 ;;
+          esac
+          sed -i '' -e 's/pkg=ChatGPT-latest-x64.dmg/pkg=Codex.dmg/' -e 's/-verify_arch "$1"/-verify_arch arm64/' -e 's/TEST_CHIP="$1"/TEST_CHIP=arm64/' -e '/^hdiutil verify/i\
+          echo "20d765122b356bd09d46cb6cd6fd2f980017e981bab7c0b29d45d4525c4b0c87  client.dmg" | shasum -a 256 -c -
+          ' qa/test-mac.sh
+          grep 'x86_64) pkg=Codex.dmg' qa/test-mac.sh
+          grep -e '-verify_arch arm64' qa/test-mac.sh
+          cat >>qa/test-mac.sh <<'ADDITIONAL'
+          echo '0ac03db0822099a310118b786740db9db157a103a0c255523a1b8ec8663223c8  Codex.command' | shasum -a 256 -c -
+          dest="$HOME/Applications/ChatGPT.app"
+          test ! -e "$dest"
+          mkdir -p "$HOME/Applications"
+          ditto "$app" "$dest"
+          file="$dest/Contents/Resources/app.asar"
+          test -f "$file"
+          node - "$file" <<'CHECKASAR'
+          const bytes = require('fs').readFileSync(process.argv[2])
+          const header = JSON.parse(bytes.subarray(16,16+bytes.readUInt32LE(12)))
+          const item = header.files['native-menu-locales'].files['zh-CN.json']
+          const start = bytes.readUInt32LE(4)+8+Number(item.offset)
+          const zh = JSON.parse(bytes.subarray(start,start+item.size))
+          if(!bytes.includes('localeOverride')||Object.keys(zh).length<100||!/[一-龥]/.test(JSON.stringify(zh))) throw Error('Unexpected menu or setting')
+          console.log('Built-in Chinese menu entries', Object.keys(zh).length)
+          CHECKASAR
+          cat mac-core.js > actual.js
+          sed '/^showMac()$/d' desktop.js >> actual.js
+          cat >>actual.js <<'CHECKJS'
+          const real=macAdapter()
+          check(real.dir.indexOf('/locale-ci.')>0,'Unexpected directory')
+          const snapshot=()=>({config:real.read('config'),record:real.read('record')})
+          const initial=snapshot()
+          check(decide(real.client()),'Client identification failed')
+          const identity=real.client()
+          check(identity.intact&&['arm64','x86_64'].indexOf(identity.cpu)!==-1,'Actual host or signature mismatch')
+          check(decide({identifier:identity.identifier,version:identity.version,intact:identity.intact,cpu:'arm64'}),'Apple silicon not recognized')
+          check(!real.running(),'Already running')
+          transaction(real,'install',initial)
+          check(locale(parseConfig(snapshot().config))==='zh-CN','Locale not persisted')
+          check(snapshot().config.includes('model="keep"'),'Unrelated value lost')
+          transaction(real,'install',snapshot())
+          transaction(real,'restore',snapshot())
+          check(same(initial,snapshot()),'Not restored')
+          CHECKJS
+          /usr/bin/osascript -l JavaScript actual.js
+          cmp "$CODEX_HOME/initial" "$CODEX_HOME/config.toml"
+          codesign --verify --strict "$dest"
+          echo 'PASS native client discovery, built-in menu, setting change, repeat, restore, signature. No account or interactive UI.'
+          ADDITIONAL
+          bash qa/test-mac.sh "$(uname -m)"
+
+      - name: Check Claude universal original app and packaged translations
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' --retry 2 -fLsS -o original.dmg https://downloads.claude.ai/releases/darwin/universal/19.9903.1/Claude-f254c3e77c997354f53c20415f7be138de1bcb8e.dmg
+          echo 'b3110916731ad9fd803bd852cc0454543cbe918f3b19573b2c91b90e6dbab7a9  original.dmg' | shasum -a 256 -c -
+          hdiutil verify original.dmg
+          m=$(mktemp -d)
+          hdiutil attach original.dmg -readonly -nobrowse -mountpoint "$m"
+          trap 'hdiutil detach "$m"' EXIT
+          app="$m/Claude.app"
+          codesign --verify --strict --all-architectures -R='anchor apple generic and identifier "com.anthropic.claudefordesktop"' "$app"
+          lipo "$app/Contents/MacOS/Claude" -verify_arch arm64 x86_64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = '19.9903.1'
+          node - "$app/Contents/Resources" <<'CATALOG'
+          const fs=require('fs')
+          for (const name of ['app.asar','ion-dist.asar']) {
+            const data=fs.readFileSync(process.argv[2]+'/'+name)
+            const root=JSON.parse(data.subarray(16,16+data.readUInt32LE(12))).files
+            const languages=(name==='app.asar'?root.resources.files:root).i18n.files
+            const chinese=Object.keys(languages).filter(n=>/^zh/i.test(n))
+            console.log(name,'Chinese catalogs:',chinese)
+            if(!languages['en-US.json']) throw Error('missing original')
+          }
+          CATALOG
