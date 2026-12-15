@@ -1,0 +1,39 @@
+name: Verify macOS resource reconstruction on Linux
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/claude-portable-check.yml'
+permissions:
+  contents: read
+jobs:
+  portable:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test same ASAR installer without signing or launching Apple binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -d claude-mac-test.b64 >test.zip
+          echo "a6a6a2c7865d4b2b74e784ce257f720613aea1af66eecceab4aef2499ba8368f  test.zip" | sha256sum -c -
+          python3 -m zipfile -e test.zip test
+          cd test
+          perl -c mac/apply.pl
+          curl -fsSL --retry 3 "https://downloads.claude.ai/releases/darwin/universal/19.9903.1/Claude-f254c3e77c997354f53c20415f7be138de1bcb8e.dmg" -o vendor.dmg
+          echo 'b3110916731ad9fd803bd852cc0454543cbe918f3b19573b2c91b90e6dbab7a9  vendor.dmg' | sha256sum -c -
+          7z x vendor.dmg -oclient -r 'app.asar' 'ion-dist.asar' -y
+          python3 ci-prep.py mac client/Claude/Claude.app
+          sed -n '/^sub take {/,/^idle();/p' mac/apply.pl | sed '$d' >reader.pl
+          echo 'build(@ARGV);' >>reader.pl
+          for file in app ion-dist; do
+            perl -Mstrict -Mwarnings reader.pl "client/Claude/Claude.app/Contents/Resources/$file.asar" "$file.out" "mac/$file.asar.gz"
+            cmp "mac/$file.asar" "$file.out"
+            head -c 200 "mac/$file.asar.gz" >broken.gz
+            if perl -Mstrict -Mwarnings reader.pl "client/Claude/Claude.app/Contents/Resources/$file.asar" "$file-bad.out" broken.gz; then exit 1; fi
+          done
+          echo 'PASS macOS original files and reconstructed archives, truncation rejected'
