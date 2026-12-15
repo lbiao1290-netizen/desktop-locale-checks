@@ -1,0 +1,144 @@
+name: Antigravity Windows language resources
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+            url: windows-x64/Antigravity-x64.exe
+            sha: 18a2027706dbf7f556fbfaea71ad50f1cc8cb9508d4b10d3b2ae698a9f8f053e
+          - os: windows-11-arm
+            arch: arm64
+            url: windows-arm/Antigravity-arm64.exe
+            sha: 53eb2b15062a7cbadc49f89f439746f0edb234ba7c3aa5a9ea841b67eef1ee38
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Verify official build and published sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne '${{ matrix.arch }}'){throw 'Unexpected OS'}
+          Invoke-WebRequest 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.1-6030960702128128/${{ matrix.url }}' -OutFile vendor.exe
+          if((Get-FileHash vendor.exe).Hash -ne '${{ matrix.sha }}'){throw 'Wrong installer'}
+          if((Get-AuthenticodeSignature vendor.exe).Status -ne 'Valid'){throw 'Invalid signature'}
+          7z x vendor.exe -oouter '-ir!app-*.7z' -y | Out-Null
+          $inner=Get-ChildItem outer -Recurse -Filter 'app-*.7z'
+          7z x $inner.FullName -oclient -y | Out-Null
+          if((Get-AuthenticodeSignature ./client/Antigravity.exe).Status -ne 'Valid'){throw 'Invalid signed program'}
+          Invoke-WebRequest 'https://codeload.github.com/yiheng8023/antigravity-chinese/zip/refs/tags/v3.3.73' -OutFile language.zip
+          if((Get-FileHash language.zip).Hash -ne '3FD0A62B0EE03273294F35F07ECDC0C2B7528BB634AFEBEB94D824A0A367B4BA'){throw 'Source changed'}
+          Expand-Archive language.zip -DestinationPath src
+          Copy-Item -LiteralPath src/antigravity-chinese-3.3.73 -Destination ag-src -Recurse
+      - name: Build exact localized resources
+        shell: pwsh
+        run: |
+          @'
+          'use strict'
+          const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path')
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex')
+          const src=p=>fs.readFileSync('ag-src/'+p,'utf8')
+          const manifest=src('docs/maintenance/antigravity-2.41.1.md')
+          const b=fs.readFileSync('client/resources/app.asar')
+          assert.equal(sha(b),'e9b27e4583b0809d7a9b209b09553bb65b31beb0e8b9ebc1857ca0a85fe1f123')
+
+          const original=b.readUInt32LE(4)+8
+          const head=JSON.parse(b.subarray(16,16+b.readUInt32LE(12)))
+          const files={}
+          function walk(h,p=''){
+           for(const [key,file] of Object.entries(h)){
+             if(file.files)walk(file.files,p+key+'/')
+             else if(!file.unpacked && file.offset!==undefined)files[p+key]=file
+           }
+          }
+          walk(head.files)
+          const load=n=>{const f=files[n],start=original+Number(f.offset);return b.subarray(start,start+f.size)}
+          assert.equal(JSON.parse(load('package.json')).version,'2.41.1')
+          const runtime=src('core/i18n-runtime.js'),dictionary=src('dict/zh-CN.json')
+          const plugin=src('core/official-plugin-description-source.js')
+          const published=src('dist/zh-CN.bundle.json')
+          for(const s of [runtime,published,plugin])assert(manifest.includes(sha(s)),sha(s))
+          const catalog=JSON.parse(published)
+          assert.deepEqual(JSON.parse(dictionary),{exact:catalog.exact,patterns:catalog.patterns})
+          const dict=JSON.parse(dictionary)
+          dict.officialPluginDescriptions=JSON.parse(src('dict/scoped/official-plugin-descriptions.json'))
+          const uiScript=';(()=>{\nif(window.top!==window||location.hostname!=="127.0.0.1"||!["http:","https:"].includes(location.protocol))return;\nwindow.__AGY_I18N_DATA__='+JSON.stringify(dict)+';\n'+runtime+'\n})();\n'
+          const attach=plugin.slice(plugin.indexOf('function installOfficial'),plugin.indexOf('module.exports')).trim()
+          const sourceCheck='('+attach+')('+JSON.stringify(dict.officialPluginDescriptions)+');'
+          const extra=uiScript+';if(window.top===window&&location.hostname==="127.0.0.1"&&["http:","https:"].includes(location.protocol)){require("electron").webFrame.executeJavaScript('+JSON.stringify(sourceCheck)+').catch(()=>{});}\n'
+          const cli=src('cli.js')
+          const methods=cli.slice(cli.indexOf('function patchMenuFile('),cli.indexOf('function runPreflightCheck('))
+          assert(!/\b(?:require|execSync|spawn|fetch|eval|Function|process)\b\s*[(.]/.test(methods))
+          const patches={ 'menu.js':'Menu','ipcHandlers.js':'IpcHandlers','ideInstall/wizardHtml.js':'IdeWizard','updater.js':'Updater','main.js':'Main','tray.js':'Tray','wsl.js':'Wsl','provisionSplash.js':'ProvisionSplash' }
+          const modified={'dist/preload.js':Buffer.concat([load('dist/preload.js'),Buffer.from('\n'+extra)])}
+          for(const [name,action]of Object.entries(patches)){
+           const n='dist/'+name
+           if(!files[n])continue
+           const s=load(n).toString()
+           const ctx=vm.createContext({text:s,dictionary},{codeGeneration:{strings:false,wasm:false}})
+           const transformed=vm.runInContext('const DICT_PATH="dict";const fs={readFileSync:p=>p===DICT_PATH?dictionary:text,writeFileSync:(p,s)=>{text=s},existsSync:()=>true};const patchSwarmFrames=s=>s;'+methods+'\npatch'+action+'File("i18n");text',ctx,{timeout:2200})
+           if(transformed!==s)modified[n]=Buffer.from(transformed)
+          }
+          for(const [k,v]of Object.entries(modified)){
+           new vm.Script(v.toString())
+           console.log(k,v.length-load(k).length)
+          }
+          const order=Object.keys(files).sort((a,b)=>Number(files[a].offset)-Number(files[b].offset))
+          let offset=0
+          const pieces=[]
+          for(const k of order){
+           const file=files[k]
+           const before=load(k),after=modified[k]||before
+           if(file.integrity)assert.equal(file.integrity.hash,sha(before))
+           if(modified[k]){
+            assert.equal(file.integrity.algorithm,'SHA256')
+            assert(after.length<file.integrity.blockSize)
+            file.size=after.length
+            file.integrity.hash=sha(after)
+            file.integrity.blocks=[sha(after)]
+           }
+           file.offset=String(offset);offset+=after.length
+           pieces.push(after)
+          }
+          const bytes=Buffer.from(JSON.stringify(head)),len=(bytes.length+3)&~3,chunk=Buffer.alloc(16+len)
+          ;[4,8+len,4+len,bytes.length].forEach((n,i)=>chunk.writeUInt32LE(n,4*i))
+          bytes.copy(chunk,16)
+          const output=Buffer.concat([chunk,...pieces])
+          fs.writeFileSync('ag-zh.asar',output)
+          fs.writeFileSync('ag-ui.js',uiScript)
+          fs.writeFileSync('ag-plan.json',JSON.stringify({from:sha(b),to:sha(output),modified:Object.keys(modified),size:output.length},null,2))
+          console.log(output.length,sha(output))
+
+          '@ | Set-Content -Encoding utf8 build.cjs
+          node build.cjs
+          if($LASTEXITCODE){throw 'Resource check failed'}
+          if((Get-FileHash ag-zh.asar).Hash -ne '27f8e4d5fdfb6921104e91e7609db381cde940dc6c31446242cd50e4eab33cb1'){throw 'Not the tested language build'}
+      - name: Check startup and recovery on a disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $res=(Resolve-Path client/resources/app.asar).Path
+          $exe=(Resolve-Path client/Antigravity.exe).Path
+          Copy-Item $res original.asar
+          Copy-Item ag-zh.asar $res -Force
+          $profileDir=Join-Path $env:RUNNER_TEMP 'locale-only'
+          $proc=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "--user-data-dir=$profileDir" -WindowStyle Hidden -PassThru
+          try{
+            Start-Sleep -Seconds 28
+            if($proc.HasExited){throw 'Application exited early'}
+            if(!(Get-Process language_server -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq (Join-Path (Split-Path $exe) 'resources/bin/language_server.exe')})){throw 'No application backend started'}
+            if(!(Get-Process Antigravity -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $exe -and $_.Id -ne $proc.Id})){throw 'No child processes'}
+            Write-Output 'Application and backend started. No account or interactive UI check.'
+          } finally {
+            if(!$proc.HasExited){$proc.Kill($true);$proc.WaitForExit()}
+            Start-Sleep -Seconds 3
+            Copy-Item original.asar $res -Force
+            if((Get-FileHash $res).Hash -ne 'e9b27e4583b0809d7a9b209b09553bb65b31beb0e8b9ebc1857ca0a85fe1f123'){throw 'Restore mismatch'}
+            if((Get-AuthenticodeSignature $exe).Status -ne 'Valid'){throw 'Signature changed'}
+          }
