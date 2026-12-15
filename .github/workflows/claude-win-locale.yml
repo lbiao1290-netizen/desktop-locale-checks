@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           tr -d '\r' <claude-win-test.b64 | base64 -d >test.zip
           echo "c5878fa246d20fea35174dc4c7e0c96ddcc876319a1d74881b22f7b6204183d8  test.zip" | sha256sum -c -
-          unzip -q test.zip -d test
+          python -m zipfile -e test.zip test
       - name: Native backup, install, restore and startup
         working-directory: test
         shell: pwsh
