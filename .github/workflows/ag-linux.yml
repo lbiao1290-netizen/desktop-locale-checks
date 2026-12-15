@@ -10,11 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             arch: x64
             url: linux-x64
             sha: d9ba40ffc6733c6ce19ce52e3dcb92c354505a8c20f1da7538b10d6591ca2839
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             arch: arm64
             url: linux-arm
             sha: fe7dda5e256ab323c4b57aefc0e6a2de462eff37676d5ef804228afb8289ce03
