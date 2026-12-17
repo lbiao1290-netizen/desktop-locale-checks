@@ -1,0 +1,40 @@
+name: Windows desktop locale checks 19.28495.1
+on:
+  push:
+    branches: [qa/claude-start-1218]
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read and verify standalone language testing files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $source=Get-Content -LiteralPath '.github/workflows/cw.yml' -Raw
+          $s=[regex]::Match($source, '(?ms)^          ([A-Za-z0-9+/=\s]{380000,})').Groups[1].Value
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          [IO.File]::WriteAllBytes((Join-Path $env:RUNNER_TEMP 'test.zip'), [Convert]::FromBase64String($s))
+          if((Get-FileHash test.zip).Hash -ne '142bd87d3f5bf1d60b30a2e880fffba2b34849aed287a2c3b1c328c635ee7b82'){throw 'Test archive invalid'}
+          Expand-Archive -LiteralPath test.zip -DestinationPath test
+      - name: Check signed originals and localized copies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location -LiteralPath (Join-Path $env:RUNNER_TEMP 'test')
+          $env:PYTHONUTF8='1'
+          $env:PYTHONIOENCODING='utf-8'
+          $ProgressPreference='SilentlyContinue'
+          Get-Command '7z' | Select-Object -ExpandProperty Source
+          node --version
+          python --version
+          ./win-ci.ps1
