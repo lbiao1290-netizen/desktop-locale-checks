@@ -687,7 +687,7 @@ jobs:
           	return obj.length != 0;
           }
           function formatWellFormedStringUnchecked(s) {
-          	return JSON.stringify(s).replaceAll("", "\\u007f");
+          	return JSON.stringify(s).replaceAll("\u007f", "\\u007f");
           }
           function formatString(s) {
           	return formatWellFormedStringUnchecked(HAS_WELLFORMED ? s.toWellFormed() : s);
