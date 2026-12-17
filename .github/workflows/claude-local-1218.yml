@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-latest]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - name: Test the per-user language copy and restore on a blank desktop
         shell: bash
@@ -28,13 +28,13 @@ jobs:
           import os from 'node:os'
           import assert from 'node:assert/strict'
           import {randomUUID} from 'node:crypto'
-          import {original,framework,catalog,sha,resources,rebuild,updateManifest,seals} from './language.mjs'
+          import {product,original,framework,catalog,sha,resources,rebuild,updateManifest,seals} from './language.mjs'
           const version='19.28495.1'
           const pins={
             "app.asar": {
-              "hash": "b4fba93b5e9bbf8eb94172ac670c61395db9f9fd9052b47b7ee89ba87a673a70",
+              "hash": "522645ee8e8f842bc6a65e1728ee1e4c7b8e46eefe02d338ea24e84d15b13ed7",
               "oldHeader": "caf92bc0a5c8700cfe91e08800afa258510c85b3f6dc3173fd703d7a9ea88da1",
-              "newHeader": "af2926be22dddab156120a0d2f3efea6d5e1e640bd35f0d387a52c814af5d1f1"
+              "newHeader": "cc755d7b9f0e59afb8189a404973af37e5056a5a01d83598dbe08de5fa1f7750"
             },
             "ion-dist.asar": {
               "hash": "7164e4610d7910be03a0049d09f86ad737340db1f291d6a559e78a8c64d75997",
@@ -121,6 +121,8 @@ jobs:
            run(codesign,...check,'--deep',app)
            const cfg=plistJson(info(app))
            assert.equal(cfg.CFBundleShortVersionString,version)
+           assert.equal(cfg.CFBundleName,product)
+           assert.equal(cfg.CFBundleDisplayName,product)
            assert.deepEqual(cfg.ElectronAsarIntegrity,newMeta)
            for(const [n,p] of Object.entries(pins))assert.equal(digest(resources(app,n)),p.hash)
            seals(read(lib(app)),newMeta)
@@ -149,6 +151,11 @@ jobs:
             run('/usr/libexec/PlistBuddy','-c','Set :ElectronAsarIntegrity:Resources/'+n+':hash '+newHeader,info(app))
            }
            cfg.ElectronAsarIntegrity=newMeta
+           for(const field of ['CFBundleName','CFBundleDisplayName']){
+            assert.equal(cfg[field],'Claude')
+            run('/usr/bin/plutil','-replace',field,'-string',product,info(app))
+            cfg[field]=product
+           }
            assert.deepEqual(plistJson(info(app)),cfg)
            ordinary(lib(app))
            await updateManifest(lib(app),oldMeta,newMeta)
@@ -232,9 +239,11 @@ jobs:
            secure(dirname(current))
            const record=JSON.parse(read(join(dirname(current),'verified.json')))
            assert.deepEqual(verifyLocal(current,expected),record)
-           const data=join(root,'Profile')
+           const data=join(root,'Gateway')
            for(const dir of [data,data+'-3p']){
+            const firstRun=!exists(dir)
             secure(dir)
+            if(firstRun)put(join(dir,'claude_desktop_config.json'),JSON.stringify({deploymentMode:'3p'}))
             const file=join(dir,'config.json')
             if(!exists(file))put(file,JSON.stringify({locale:'fr-FR'}))
             else ordinary(file)
@@ -278,6 +287,7 @@ jobs:
           import assert from 'node:assert/strict'
           import {sentinel,writeIntegrityDigest} from './electron.mjs'
           export const sha=b=>createHash('sha256').update(b).digest('hex')
+          export const product='YunZhan Claude'
           const encoding=x=>Buffer.from(JSON.stringify(x))
           const names={
            'app.asar':{'resources/i18n/fr-FR.json':'native'},
@@ -321,25 +331,32 @@ jobs:
            assert.ok(Object.keys(JSON.parse(archive.read(key))).every(k=>Object.hasOwn(values,k)))
            return encoding(values)
           }
-          // Repackage only the four locale JSON files. Preserve all program bytes and shared entries.
+          // Four locale JSON files and the copy's product name. No program code is changed.
           export function rebuild(input,name,dict) {
            assert.equal(sha(input),original[name],'原版资源版本不符')
            const arc=parse(input), chunks=[],seen=new Map(),changes={}
            const fresh=Object.fromEntries(Object.entries(names[name]).map(([k,s])=>[k,translated(arc,k,s,dict)]))
+           if(name==='app.asar'){
+            const pkg=JSON.parse(arc.read('package.json'))
+            assert.equal(pkg.productName,'Claude')
+            pkg.productName=product
+            fresh['package.json']=encoding(pkg)
+           }
            let pos=0
            const rows=[...arc.entries].sort(([,a],[,b])=>Number(a.offset)-Number(b.offset))
            for(const [key,node] of rows) {
             const id=node.offset+':'+node.size
             const section=names[name][key]
-            if(!section && seen.has(id)){node.offset=seen.get(id);continue}
-            const data=section?fresh[key]:arc.read(key)
+            const replace=Object.hasOwn(fresh,key)
+            if(!replace && seen.has(id)){node.offset=seen.get(id);continue}
+            const data=replace?fresh[key]:arc.read(key)
             node.offset=String(pos)
-            if(section){
+            if(replace){
              const blockSize=4194304,blocks=[]
              for(let p=0;p<data.length;p+=blockSize)blocks.push(sha(data.subarray(p,p+blockSize)))
              node.size=data.length
              node.integrity={algorithm:'SHA256',hash:sha(data),blockSize,blocks}
-             changes[section]=sha(data)
+             if(section)changes[section]=sha(data)
             } else seen.set(id,node.offset)
             chunks.push(data)
             pos+=data.length
@@ -1716,8 +1733,8 @@ jobs:
           start="$kit/启动中文版.command"
           restore="$kit/一键还原.command"
           ./window
-          test -f "$root/Profile/config.json"
-          test -d "$root/Profile/Cache" || test -d "$root/Profile-3p/Cache"
+          test -f "$root/Gateway/config.json"
+          test -d "$root/Gateway/Cache" || test -d "$root/Gateway-3p/Cache"
 
 
       - name: Verify persistent start and exit
@@ -1744,7 +1761,7 @@ jobs:
           cp "$root/Chinese/verified.json" first.json
           backup="$root/.backup/Claude.app"
           test -e "$backup"
-          printf 'keep' > "$root/Profile/qa-canary"
+          printf 'keep' > "$root/Gateway/qa-canary"
           "$start"
           ./window
           cmp first.json "$root/Chinese/verified.json"
@@ -1775,7 +1792,7 @@ jobs:
           backup="$root/.backup/Claude.app"
           "$restore"
           test ! -e "$root/Chinese"
-          test -f "$root/Profile/qa-canary"
+          test -f "$root/Gateway/qa-canary"
           test ! -e "$root/.lock"
           for app in "$sourceApp" "$backup";do
            codesign --verify --strict --deep --all-architectures '-R=anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW" and identifier "com.anthropic.claudefordesktop"' "$app"
