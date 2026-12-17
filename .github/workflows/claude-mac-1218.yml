@@ -1,0 +1,172 @@
+name: Claude localization signature preflight
+on:
+  push:
+    branches: [qa/claude-mac-1218]
+permissions: {}
+jobs:
+  validate:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - name: Verify sealed language resources, all native signatures and original profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir verify-claude
+          cd verify-claude
+          cat > audit.py <<'END_TEST'
+          """Read-only macOS preflight for an exact, locally supplied Claude release.
+          No identities, account data, certificate values or application contents are exported.
+          """
+          import argparse
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import plistlib
+          import re
+          import struct
+          import subprocess as sp
+          import sys
+          
+          TEAM = 'Q6L2SF6YDW'
+          BUNDLE = 'com.anthropic.claudefordesktop'
+          VERSION = '19.28495.1'
+          LV = 'com.apple.security.cs.disable-library-validation'
+          RESTRICTED = ('com.apple.application-identifier', 'com.apple.developer.team-identifier',
+                        'keychain-access-groups', 'com.apple.developer.associated-domains')
+          FILES = {
+              'app.asar': 'e6f4d0701f61157405118a3568588f0cd53f93a61a30c91106804e75b9ce9ba5',
+              'ion-dist.asar': '76136e95aa4c0068f55ffc0e9018bccb8ff2da50dde5b51403e4aa11b3efcc4e'
+          }
+          MAGIC = {bytes.fromhex(x) for x in ('cafebabe', 'cafebabf', 'cffaedfe', 'cefaedfe', 'feedfacf', 'feedface')}
+          
+          def require(ok, problem):
+              if not ok:
+                  raise ValueError(problem)
+          
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open('rb') as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+          
+          def header(path):
+              with path.open('rb') as handle:
+                  a,b,c,n = struct.unpack('<IIII',handle.read(16))
+                  require(a == 4 and 0 < n < 32*1024*1024 and b == c+4 and c == (n+3)//4*4+4, 'invalid ASAR header')
+                  raw = handle.read(n)
+                  require(len(raw)==n and 'files' in json.loads(raw), 'truncated ASAR')
+              return hashlib.sha256(raw).hexdigest()
+          
+          def native_paths(root):
+              result=[]
+              for path in sorted(root.rglob('*')):
+                  if path.is_symlink():
+                      require(root in path.resolve(strict=True).parents, 'external symlink')
+                  elif path.is_file():
+                      with path.open('rb') as handle:
+                          if handle.read(4) in MAGIC:
+                              result.append(path)
+              return result
+          
+          def run(*cmd):
+              result = sp.run(cmd, stdout=sp.PIPE, stderr=sp.PIPE, timeout=90)
+              require(result.returncode == 0, Path(cmd[0]).name+' failed for '+Path(cmd[-1]).name)
+              return result.stdout
+          
+          def verify(path, team, deep=False):
+              req = 'anchor apple generic and certificate leaf[subject.OU] = "'+team+'"'
+              run('/usr/bin/codesign', '--verify', '--all-architectures', '--strict',
+                  *(['--deep'] if deep else []), '-R='+req, str(path))
+          
+          def permissions(path, arch):
+              data = run('/usr/bin/codesign', '--display', '--arch', arch, '--entitlements', '-', '--xml', str(path))
+              if not data.strip():
+                  return {}
+              return plistlib.loads(data)
+          
+          def check_resources(app, expected):
+              root = app/'Contents'
+              info = plistlib.loads((root/'Info.plist').read_bytes())
+              require(info['CFBundleShortVersionString'] == VERSION and info['CFBundleVersion']==VERSION,'version mismatch')
+              require(info['CFBundleIdentifier'] == BUNDLE,'bundle mismatch')
+              for name, sha in expected.items():
+                  p = root/'Resources'/name
+                  require(not p.is_symlink() and p.is_file() and digest(p)==sha, 'resource mismatch '+name)
+                  require(info['ElectronAsarIntegrity']['Resources/'+name] == {'algorithm':'SHA256','hash':header(p)},
+                          'ASAR metadata mismatch '+name)
+              return info
+          
+          def inspect(app):
+              require(sys.platform=='darwin' and app.is_dir() and not app.is_symlink(),'macOS and local application required')
+              app = app.resolve(strict=True)
+              check_resources(app, FILES)
+              verify(app,TEAM,True)
+              run('/usr/sbin/spctl','--assess','--type','execute',str(app))
+              print('PASS official signature, Gatekeeper and both sealed language archives',flush=True)
+              items = native_paths(app)
+              require(len(items) == 35, 'unexpected native file set')
+              selected={}
+              architectures=0
+              for binary in items:
+                  verify(binary,TEAM)
+                  archs=run('/usr/bin/lipo','-archs',str(binary)).decode().split()
+                  require(set(archs) in ({'arm64'},{'x86_64','arm64'}), 'unexpected architecture')
+                  profiles=[permissions(binary,a) for a in archs]
+                  require(all(value==profiles[0] for value in profiles),'different entitlements across architectures')
+                  architectures+=len(archs)
+                  selected[binary.relative_to(app).as_posix()]=profiles[0]
+              print('PASS signed native components',len(items),'architecture checks',architectures,flush=True)
+              main=selected['Contents/MacOS/Claude']
+              require(main['com.apple.application-identifier']==TEAM+'.'+BUNDLE and
+                      main['com.apple.developer.team-identifier']==TEAM,'app identity mismatch')
+              require(set(RESTRICTED).issubset(main),'missing vendor entitlements')
+              profile_path=app/'Contents/embedded.provisionprofile'
+              require(profile_path.is_file() and not profile_path.is_symlink(), 'no provisioning profile')
+              require(digest(profile_path)=='47163ea1a0f9af4b400a6644bb5b334b53fbff08945f8589ad3dd121ce8f4069',
+                      'profile is not the expected vendor profile')
+              profile=plistlib.loads(run('/usr/bin/security','cms','-D','-i',str(profile_path)))
+              require(TEAM in profile['TeamIdentifier'] and set(RESTRICTED).issubset(profile['Entitlements']),
+                      'unexpected vendor profile')
+              exceptions=sorted(p for p,v in selected.items() if v.get(LV))
+              print('PASS profile present, keychain groups',len(main['keychain-access-groups']),
+                    'associated domains',len(main['com.apple.developer.associated-domains']),flush=True)
+              print('CHECK publisher library policies',json.dumps([Path(p).name for p in exceptions]),flush=True)
+              require(len(exceptions)==3 and {Path(p).name for p in exceptions}==
+                      {'Claude Helper (Plugin)','artifact-app-installer','swift_addon.node'},'unexpected library policy')
+              return {'version':VERSION,'components':len(items),'slices':architectures,
+                      'profileDigest':digest(profile_path),'protectedKeys':len(main['keychain-access-groups']),
+                      'policies':{p:{'sha256':hashlib.sha256(plistlib.dumps(v,sort_keys=True)).hexdigest(),
+                                      'libraryException':bool(v.get(LV))} for p,v in selected.items()},
+                      'status':'ORIGINAL_VERIFIED','publish':False}
+          
+          def identities():
+              text=run('/usr/bin/security','find-identity','-v','-p','codesigning').decode(errors='replace')
+              names=re.findall(r'^\s*\d+\)\s+[0-9a-fA-F]{40}\s+"([^"]+)"',text,re.M)
+              return {'distribution':sum(s.startswith('Developer ID Application:') for s in names),
+                      'development':sum(s.startswith(('Apple Development:','Mac Developer:')) for s in names)}
+          
+          if __name__=='__main__':
+              parser=argparse.ArgumentParser()
+              parser.add_argument('application',type=Path)
+              parser.add_argument('--identity-counts',action='store_true')
+              args=parser.parse_args()
+              try:
+                  result=inspect(args.application)
+                  if args.identity_counts:
+                      result['identityCounts']=identities()
+                  print(json.dumps(result,sort_keys=True))
+              except (ValueError,KeyError,OSError,sp.SubprocessError,plistlib.InvalidFileException,struct.error) as exc:
+                  print('HOLD',str(exc) if isinstance(exc,ValueError) else type(exc).__name__,file=sys.stderr)
+                  sys.exit(1)
+          END_TEST
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 --retry 2 https://downloads.claude.ai/releases/darwin/universal/19.28495.1/Claude-be6e82c95ab7bafdada597dc61e8c231289b62a4.zip -o official.zip
+          echo '6239450fffb2a35dbaf8fb0980939da09f403fdaf211896263d9da17af4e0721  official.zip' | shasum -a 256 -c -
+          mkdir vendor
+          ditto -xk official.zip vendor
+          python3 -u audit.py vendor/Claude.app | tee report.txt
+          test -s report.txt
