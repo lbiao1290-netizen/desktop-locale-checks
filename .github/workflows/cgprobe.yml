@@ -1,0 +1,30 @@
+name: Verify read-only CG window metadata types
+on:
+  push:
+    branches: [qa/windowmeta-1218]
+permissions: {}
+jobs:
+  inspect:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 4
+    steps:
+      - name: Test count and bounds only in a disposable Mac session
+        run: |
+          /usr/bin/osascript -l JavaScript <<'JS'
+          ObjC.import('AppKit')
+          ObjC.import('CoreGraphics')
+          function run(){
+           const a=$.CGWindowListCopyWindowInfo(17,0)
+           console.log('INFO '+typeof a+' cast '+typeof ObjC.castRefToObject)
+           for(const [label,get] of [['a',()=>a],['cast',()=>ObjC.castRefToObject(a)],['wrap',()=>ObjC.wrap(a)],['array',()=>$.NSArray.arrayWithArray(a)],['cf',()=>ObjC.unwrap(a)]]){
+            try{
+             const t=get()
+             console.log(label+' '+typeof t+' '+typeof t.objectAtIndex+' '+typeof t.count+' isArray='+Array.isArray(ObjC.deepUnwrap(t)))
+             const w=t.objectAtIndex(0)
+             const rect=w.objectForKey('kCGWindowBounds')
+             console.log('PASS '+label+' '+typeof ObjC.unwrap(w.objectForKey('kCGWindowOwnerPID'))+' '+typeof ObjC.unwrap(rect.objectForKey('Width')))
+            }catch(err){console.log('ERR '+label+' '+err.name)}
+           }
+          }
+          JS
