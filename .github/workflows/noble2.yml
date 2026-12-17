@@ -1,0 +1,334 @@
+name: Antigravity Linux localization test
+on:
+  push:
+    branches: [qa/noble-compat-1218]
+permissions:
+  contents: none
+jobs:
+  test:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+            deb: pool/main/c/code/code_1.151.0-1797318014_amd64.deb
+            codeSha: 052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4
+            url: linux-x64
+            sha: bc92064975789aae9fed305cc466351fc94b77a037eab8d7fd87d1111d75dd8e
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            deb: pool/main/c/code/code_1.151.0-1797317939_arm64.deb
+            codeSha: 60c4a8f639727b73e179e742841f3acb975606746a0f907fedb2c461753af607
+            url: linux-arm
+            sha: 6451ebb426dfc2abd3c6a840c1791e8af35eff35463c9322f2cf36e381ea0d31
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Verify archives and prepare localization data
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/${{ matrix.url }}/Antigravity.tar.gz' -o Antigravity.tar.gz
+          echo '${{ matrix.sha }}  Antigravity.tar.gz' | sha256sum -c -
+          tar -xzf Antigravity.tar.gz --no-same-owner --no-same-permissions
+          mv 'Antigravity-${{ matrix.arch }}' client
+          curl -fsSL 'https://codeload.github.com/yiheng8023/antigravity-chinese/zip/refs/tags/v3.3.74' -o lang.zip
+          echo 'edb436fa2aa62f9533adf63ef46f07f0cafd80537be69a9c5f8ec06456fb2e8b  lang.zip' | sha256sum -c -
+          unzip -q lang.zip
+          mv antigravity-chinese-3.3.74 ag-src
+          cat > build.cjs <<'NODE'
+          'use strict'
+          const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path')
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex')
+          const src=p=>fs.readFileSync('ag-src/'+p,'utf8')
+          const manifest=src('docs/maintenance/antigravity-2.41.2.md')
+          const b=fs.readFileSync('client/resources/app.asar')
+          assert.equal(sha(b),'e15441600d9bcd1e4237c83eed0981a77425f7ff1a51335685e08fb82e8bfe63')
+
+          const original=b.readUInt32LE(4)+8
+          const head=JSON.parse(b.subarray(16,16+b.readUInt32LE(12)))
+          const files={}
+          function walk(h,p=''){
+           for(const [key,file] of Object.entries(h)){
+             if(file.files)walk(file.files,p+key+'/')
+             else if(!file.unpacked && file.offset!==undefined)files[p+key]=file
+           }
+          }
+          walk(head.files)
+          const load=n=>{const f=files[n],start=original+Number(f.offset);return b.subarray(start,start+f.size)}
+          assert.equal(JSON.parse(load('package.json')).version,'2.41.2')
+          const runtime=src('core/i18n-runtime.js'),dictionary=src('dict/zh-CN.json')
+          const plugin=src('core/official-plugin-description-source.js')
+          const published=src('dist/zh-CN.bundle.json')
+          assert(manifest.includes(sha(b)));assert.deepEqual([runtime,published,plugin].map(sha),["6e9a76095d1e647d8d02aae58aa076791cb6907f05c69112dc965ef19e7755a4", "2f67655edcc2292ab231c8d85b713949f323c8b2e1311afcc43dff8210a26987", "16fc13ae1981979caf6c7e0722aee93a86b225e8b1e92b9d472144a167358bbf"])
+          const catalog=JSON.parse(published)
+          assert.deepEqual(JSON.parse(dictionary),{exact:catalog.exact,patterns:catalog.patterns})
+          const dict=JSON.parse(dictionary);dict.exact["Sign in with Google"]="使用 Google 账号登录"
+          dict.officialPluginDescriptions=JSON.parse(src('dict/scoped/official-plugin-descriptions.json'))
+          const uiScript=';(()=>{\nif(window.top!==window||location.hostname!=="127.0.0.1"||!["http:","https:"].includes(location.protocol))return;\nwindow.__AGY_I18N_DATA__='+JSON.stringify(dict)+';\n'+runtime+'\n})();\n'
+          const attach=plugin.slice(plugin.indexOf('function installOfficial'),plugin.indexOf('module.exports')).trim()
+          const sourceCheck='('+attach+')('+JSON.stringify(dict.officialPluginDescriptions)+');'
+          const extra=uiScript+';if(window.top===window&&location.hostname==="127.0.0.1"&&["http:","https:"].includes(location.protocol)){require("electron").webFrame.executeJavaScript('+JSON.stringify(sourceCheck)+').catch(()=>{});}\n'
+          const cli=src('cli.js')
+          const methods=cli.slice(cli.indexOf('function patchMenuFile('),cli.indexOf('function runPreflightCheck('))
+          assert(!/\b(?:require|execSync|spawn|fetch|eval|Function|process)\b\s*[(.]/.test(methods))
+          const patches={ 'menu.js':'Menu','ipcHandlers.js':'IpcHandlers','ideInstall/wizardHtml.js':'IdeWizard','updater.js':'Updater','main.js':'Main','tray.js':'Tray','wsl.js':'Wsl','provisionSplash.js':'ProvisionSplash' }
+          const modified={'dist/preload.js':Buffer.concat([load('dist/preload.js'),Buffer.from('\n'+extra)])}
+          for(const [name,action]of Object.entries(patches)){
+           const n='dist/'+name
+           if(!files[n])continue
+           const s=load(n).toString()
+           const ctx=vm.createContext({text:s,dictionary},{codeGeneration:{strings:false,wasm:false}})
+           const transformed=vm.runInContext('const DICT_PATH="dict";const fs={readFileSync:p=>p===DICT_PATH?dictionary:text,writeFileSync:(p,s)=>{text=s},existsSync:()=>true};const patchSwarmFrames=s=>s;'+methods+'\npatch'+action+'File("i18n");text',ctx,{timeout:2200})
+           if(transformed!==s)modified[n]=Buffer.from(transformed)
+          }
+          for(const [k,v]of Object.entries(modified)){
+           new vm.Script(v.toString())
+           console.log(k,v.length-load(k).length)
+          }
+          const order=Object.keys(files).sort((a,b)=>Number(files[a].offset)-Number(files[b].offset))
+          let offset=0
+          const pieces=[]
+          for(const k of order){
+           const file=files[k]
+           const before=load(k),after=modified[k]||before
+           if(file.integrity)assert.equal(file.integrity.hash,sha(before))
+           if(modified[k]){
+            assert.equal(file.integrity.algorithm,'SHA256')
+            assert(after.length<file.integrity.blockSize)
+            file.size=after.length
+            file.integrity.hash=sha(after)
+            file.integrity.blocks=[sha(after)]
+           }
+           file.offset=String(offset);offset+=after.length
+           pieces.push(after)
+          }
+          const bytes=Buffer.from(JSON.stringify(head)),len=(bytes.length+3)&~3,chunk=Buffer.alloc(16+len)
+          ;[4,8+len,4+len,bytes.length].forEach((n,i)=>chunk.writeUInt32LE(n,4*i))
+          bytes.copy(chunk,16)
+          const output=Buffer.concat([chunk,...pieces])
+          fs.writeFileSync('ag-zh.asar',output)
+          fs.writeFileSync('ag-ui.js',uiScript)
+          fs.writeFileSync('ag-plan.json',JSON.stringify({from:sha(b),to:sha(output),modified:Object.keys(modified),size:output.length},null,2))
+          console.log(output.length,sha(output))
+
+          NODE
+          node build.cjs
+          echo '2c9f5e3b6050e6198070b7ebe54d432ed093d8838cd5b78a4761dd0e6488ce2a  ag-zh.asar' | sha256sum -c -
+          cat > delta.py <<'PYTHON'
+          from pathlib import Path
+          import struct,hashlib,json,difflib,os
+          os.chdir(Path(__file__).parent)
+          b1=Path('client/resources/app.asar').read_bytes()
+          b2=Path('ag-zh.asar').read_bytes()
+          plan=json.loads(Path('ag-plan.json').read_bytes())
+          def build(b):
+           head=json.loads(b[16:16+struct.unpack_from('<I',b,12)[0]])
+           start=8+struct.unpack_from('<I',b,4)[0]
+           files={'_header':(0,start)}
+           def walk(h,p=''):
+            for k,f in h.items():
+             if 'files' in f:walk(f['files'],p+k+'/')
+             elif 'offset'in f and not f.get('unpacked'):files[p+k]=(start+int(f['offset']),f['size'])
+           walk(head['files'])
+           return files
+          f1,f2=build(b1),build(b2)
+          assert set(f1)==set(f2)
+          # Emit reference spans for old bytes. Only localized text, metadata changes and new MIT strings are distributed.
+          patches=[]
+          def emit(pos,length,added=b''):
+           if length==0 and not added:return
+           if patches and patches[-1][0]+patches[-1][1]==pos and not patches[-1][2]:
+            last=patches.pop();patches.append((last[0],last[1]+length,added))
+           else:patches.append((pos,length,added))
+          def compare(x,y,offset):
+           i=j=0
+           for a,m,n in difflib.SequenceMatcher(None,x,y,autojunk=True).get_matching_blocks():
+            if m!=j:emit(offset+i,0,y[j:m])
+            if n:emit(offset+a,n)
+            i=a+n;j=m+n
+          def compareLines(x,y,offset):
+           import itertools
+           a=x.splitlines(keepends=True);b=y.splitlines(keepends=True)
+           left=list(itertools.accumulate([0]+list(map(len,a))))
+           right=list(itertools.accumulate([0]+list(map(len,b))))
+           for op,i,z,j,r in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if op=='equal':emit(offset+left[i],left[z]-left[i])
+            elif op!='delete':compare(x[left[i]:left[z]],y[right[j]:right[r]],offset+left[i])
+          for key,(start,length)in sorted(f2.items(),key=lambda v:v[1][0]):
+           pos,amount=f1[key]
+           x=b1[pos:pos+amount];y=b2[start:start+length]
+           if x==y:emit(pos,amount);continue
+           assert key=='_header'or key in plan['modified'],key
+           if key=='_header':
+            import re
+            def tokens(t):return re.findall(rb'[^,{}]+|[{},]',t)
+            a,c=tokens(x),tokens(y)
+            assert b''.join(a)==x and b''.join(c)==y
+            from itertools import accumulate
+            s=list(accumulate([0]+list(map(len,a))))
+            for op,i,z,j,r in difflib.SequenceMatcher(None,a,c,autojunk=True).get_opcodes():
+             if op=='equal':emit(s[i],s[z]-s[i])
+             elif op!='delete':emit(0,0,b''.join(c[j:r]))
+           elif y.startswith(x):emit(pos,len(x),y[len(x):])
+           else: compareLines(x,y,pos)
+          result=b''.join(b1[o:o+n]+t for o,n,t in patches)
+          if result!=b2:
+           k=next((i for i,(a,b)in enumerate(zip(result,b2))if a!=b),len(result))
+           print(k,len(result),len(b2),result[k:k+40],b2[k:k+40],[(n,c,d)for n,(c,d)in f2.items()if c<=k<c+d][:1])
+           raise ValueError('mismatch')
+          raw=b''.join(struct.pack('<iii',pos,n,len(t))+t for pos,n,t in patches)
+          Path('locale.bin').write_bytes(raw)
+          print(len(patches),len(raw),sum(len(t)for _,_,t in patches),hashlib.sha256(raw).hexdigest())
+          PYTHON
+          python3 -I delta.py
+      - name: Test offline installer with exact vendor archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > lang.py <<'PYTHON'
+          from pathlib import Path
+          import struct,hashlib,os,platform,sys,tempfile,subprocess
+          os.umask(0o077)
+          base=Path(__file__).resolve().parent
+          def check(b,reason):
+           if not b:raise ValueError(reason)
+          def digest(f):
+           h=hashlib.sha256()
+           for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
+           return h.hexdigest()
+          def checksum(p):
+           check(not p.is_symlink() and p.is_file(),'文件或目录不受支持。')
+           with p.open('rb')as f:return digest(f)
+          def run(install):
+           check(os.getuid()!=0 and sys.platform=='linux','请使用普通 Linux 账户。')
+           cases={
+           'x86_64':('x64','bc92064975789aae9fed305cc466351fc94b77a037eab8d7fd87d1111d75dd8e','3ba9114b7fbaafaf548f72c5d1bc86b7dc81098a85361784359c2c1199625bfc'),
+           'aarch64':('arm64','6451ebb426dfc2abd3c6a840c1791e8af35eff35463c9322f2cf36e381ea0d31','cf5c8d9e1b2d6aed3fdbdfc991a119a28fb3ab89200b21dc07353fb8011fe06a')}
+           check(platform.machine() in cases,'仅支持 x64 或 ARM64。')
+           cpu,tarsha,exesha=cases[platform.machine()]
+           vendor=base/'Antigravity.tar.gz'
+           dest=base/'Chinese'
+           app=dest/('Antigravity-'+cpu)
+           file=app/'resources/app.asar'
+           backup=file.with_suffix('.asar.original')
+           original='e15441600d9bcd1e4237c83eed0981a77425f7ff1a51335685e08fb82e8bfe63'
+           chinese='2c9f5e3b6050e6198070b7ebe54d432ed093d8838cd5b78a4761dd0e6488ce2a'
+           if install:
+            check(not dest.exists() and not dest.is_symlink(),'已存在副本，请勿覆盖。')
+            check(vendor.is_file() and not vendor.is_symlink(),'请将对应芯片的官方 Antigravity.tar.gz 放入本目录。')
+            with vendor.open('rb')as f:
+             check(digest(f)==tarsha,'仅支持官方 Linux 2.41.2 对应芯片的原版安装包。')
+             f.seek(0)
+             dest.mkdir(mode=0o700)
+             subprocess.run(['/usr/bin/tar','--no-same-owner','--no-same-permissions','-xzf','-','-C',str(dest)],stdin=f,env={'PATH':'/usr/bin:/bin'},check=True)
+           check(file.resolve()==file and not any(p.is_symlink()or p.stat().st_uid!=os.getuid() for p in (base,dest,app,file.parent,file)),'请使用自己的普通文件夹。')
+           check(checksum(app/'antigravity')==exesha,'应用版本不匹配。')
+           check(checksum(file)==(original if install else chinese),'资源版本已变化或已经还原。')
+           if install:
+            src=file.read_bytes()
+            patch=(base/'locale.bin').read_bytes()
+            check(hashlib.sha256(patch).hexdigest()=='3d7132035083fe660c5e1945b67ef6312995c51064d5de389b76178c1534e2ce','语言文件不完整。')
+            out=bytearray()
+            i=0
+            while i<len(patch):
+             off,n,m=struct.unpack_from('<iii',patch,i);i+=12
+             check(min(off,n,m)>=0 and off+n<=len(src) and i+m<=len(patch) and len(out)+n+m<=8555670,'语言文件格式错误。')
+             out.extend(src[off:off+n]);out.extend(patch[i:i+m]);i+=m
+            check(hashlib.sha256(out).hexdigest()==chinese,'中文资源校验失败。')
+            with backup.open('xb')as b:b.write(src)
+           else:
+            check(checksum(backup)==original,'备份缺失或已变化。')
+            out=backup.read_bytes()
+           with tempfile.NamedTemporaryFile(dir=file.parent,delete=False)as tmp:
+            tmp.write(out);tmp.flush();os.fsync(tmp.fileno())
+           path=Path(tmp.name)
+           try:
+            check(checksum(path)==(chinese if install else original) and checksum(backup)==original and checksum(file)==(original if install else chinese),'资源出现变化。')
+            os.replace(path,file)
+           finally:
+            if path.exists():path.unlink()
+           print('中文副本已生成。请运行 bash Start.sh。' if install else '已还原副本的界面资源。')
+          try:
+           check(len(sys.argv)==2 and sys.argv[1] in ('install','restore'),'请使用随包脚本。')
+           run(sys.argv[1]=='install')
+          except (ValueError,EOFError,KeyboardInterrupt) as e:sys.exit(str(e) or '已取消。')
+          except Exception:sys.exit('未完成，请检查文件、磁盘空间和目录权限。请保留原版安装包。')
+          PYTHON
+          python3 -I lang.py install
+          if python3 -I lang.py install; then exit 1; fi
+          cmp Chinese/Antigravity-${{ matrix.arch }}/resources/app.asar ag-zh.asar
+      - name: Check installed Chromium runtimes in this disposable Ubuntu image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = "github-hosted"
+          if test -L /opt/google/chrome/chrome-sandbox; then
+            readlink -f /opt/google/chrome/chrome-sandbox
+            stat -Lc '%u %a %n' /opt/google/chrome/chrome-sandbox
+          fi
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 'https://packages.microsoft.com/repos/code/${{ matrix.deb }}' -o code.deb
+          echo '${{ matrix.codeSha }}  code.deb' | sha256sum -c -
+          dpkg-deb -c code.deb | grep '/chrome-sandbox$'
+          echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./code.deb
+          stat -Lc '%u %a %n' /usr/share/code/chrome-sandbox
+      - name: Start localized desktop in a disposable user session
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DIR="$PWD/Chinese/Antigravity-${{ matrix.arch }}"
+          echo "CHECK Ubuntu $(uname -m)"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          for item in /usr/share/code/chrome-sandbox /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox; do
+            if test -f "$item"; then
+              stat -c '%u %a %n' "$item"
+              dpkg-query -S "$item" || true
+            fi
+          done
+          helper=''
+          for item in /usr/share/code/chrome-sandbox /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox; do
+            if test -f "$item" && test -e "$item" && test "$(stat -Lc '%u:%g:%a' "$item")" = "0:0:4755" && dpkg-query -S "$item" >/dev/null 2>&1; then helper=$(realpath "$item"); break; fi
+          done
+          if test -z "$helper";then echo "SKIP no approved pre-installed helper";exit 23;fi
+          echo "SELECT $helper"
+          sha256sum "$helper"
+          export CHROME_DEVEL_SANDBOX="$helper"
+          xvfb-run -a bash -eu <<'BASH'
+          start(){
+            "$DIR/antigravity" --user-data-dir="$RUNNER_TEMP/test-$1" > "$RUNNER_TEMP/start-$1.log" 2>&1 &
+            pid=$!
+            sleep 22
+            if ! kill -0 "$pid"; then head -c 450 "$RUNNER_TEMP/start-$1.log"; return 1; fi
+            echo "PASS startup $1"
+            pgrep -f "^$DIR/resources/bin/language_server" > /dev/null
+            renderer="$(pgrep -f "^$DIR/antigravity --type=renderer" | head -n1)"
+            test -n "$renderer"
+            grep -E '^(NoNewPrivs|Seccomp|NSpid):' "/proc/$renderer/status"
+            grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$renderer/status"
+            grep -Eq '^NoNewPrivs:[[:space:]]+1$' "/proc/$renderer/status"
+            kill -TERM "$pid"
+            wait "$pid" || true
+          }
+          if ! start system; then
+            test -f "$DIR/chrome-sandbox"
+            test ! -e "$DIR/saved-helper"
+            mv "$DIR/chrome-sandbox" "$DIR/saved-helper"
+            ln -s "$CHROME_DEVEL_SANDBOX" "$DIR/chrome-sandbox"
+            start linked
+            test -L "$DIR/chrome-sandbox"
+            unlink "$DIR/chrome-sandbox"
+            mv "$DIR/saved-helper" "$DIR/chrome-sandbox"
+          fi
+          cmp "$DIR/chrome-sandbox" client/chrome-sandbox
+          BASH
+      - name: Restore and verify
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I lang.py restore
+          cmp Chinese/Antigravity-${{ matrix.arch }}/resources/app.asar client/resources/app.asar
+          cmp Chinese/Antigravity-${{ matrix.arch }}/antigravity client/antigravity
