@@ -138,13 +138,13 @@ jobs:
                           'ASAR metadata mismatch '+name)
               return info
           
-          def inspect(app):
+          def inspect(app,localized=None):
               require(sys.platform=='darwin' and app.is_dir() and not app.is_symlink(),'macOS and local application required')
               app = app.resolve(strict=True)
-              check_resources(app, FILES)
+              check_resources(app, FILES if localized is None else localized)
               verify(app,TEAM,True)
               run('/usr/sbin/spctl','--assess','--type','execute',str(app))
-              print('PASS official signature, Gatekeeper and both sealed language archives',flush=True)
+              print('PASS publisher signature, Gatekeeper and both sealed language archives',flush=True)
               items = native_paths(app)
               require(len(items) == 35, 'unexpected native file set')
               selected={}
@@ -182,7 +182,7 @@ jobs:
                       'profileDigest':digest(profile_path),'protectedKeys':len(main['keychain-access-groups']),
                       'policies':{p:{'sha256':hashlib.sha256(plistlib.dumps(v,sort_keys=True)).hexdigest(),
                                       'libraryException':bool(v.get(LV))} for p,v in selected.items()},
-                      'status':'ORIGINAL_VERIFIED','publish':False}
+                      'status':'ORIGINAL_VERIFIED' if localized is None else 'LOCALIZED_SIGNATURE_VERIFIED','publish':False}
           
           def identities():
               text=run('/usr/bin/security','find-identity','-v','-p','codesigning').decode(errors='replace')
@@ -217,3 +217,19 @@ jobs:
           if sum(p['libraryException'] for p in r['policies'].values())!=1:raise ValueError('policy drift')
           print('PASS original audit complete; no release authorization or private credentials')
           VERIFY
+          python3 - <<'INTEGRITY'
+          from pathlib import Path
+          import audit, json
+          app=Path("vendor/Claude.app")
+          report=json.loads(Path('report.txt').read_text().splitlines()[-1])
+          def reject(call):
+              try:call()
+              except ValueError:return
+              raise RuntimeError('accepted incorrect identity or altered resources')
+          reject(lambda:audit.verify(app,'ZZZZZZZZZZ'))
+          reject(lambda:audit.check_resources(app,dict(audit.FILES,**{'app.asar':'0'*64})))
+          reject(lambda:audit.check_resources(app,dict(audit.FILES,**{'ion-dist.asar':'0'*64})))
+          reject(lambda:audit.inspect(app,localized={'app.asar':'0'*64,'ion-dist.asar':'0'*64}))
+          if report['protectedKeys']!=5 or report['status']!='ORIGINAL_VERIFIED':raise ValueError('report type')
+          print('PASS wrong team, either stale resource and invalid translation rejected')
+          INTEGRITY
