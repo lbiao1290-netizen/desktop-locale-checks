@@ -1,0 +1,1311 @@
+name: Antigravity Intel welcome screen
+on:
+  push:
+    branches: [qa/ag-intel-1218]
+permissions: {}
+jobs:
+  intel:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - name: Prepare isolated language fixture without accounts or login
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cd "$RUNNER_TEMP"
+          mkdir stand-alone
+          cd stand-alone
+          cat > LICENSE-keinx.txt <<'END_SOURCE_1218'
+          MIT License
+          
+          Copyright (c) 2026 Keinx
+          
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+          
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+          
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          END_SOURCE_1218
+          cat > LICENSE-Antigravity-community.txt <<'END_SOURCE_1218'
+          MIT License
+          
+          Copyright (c) 2026 aabbWei
+          Copyright (c) 2026 antigravity-cn-community contributors
+          
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+          
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+          
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          END_SOURCE_1218
+          cat > LICENSE-Antigravity-yiheng8023.txt <<'END_SOURCE_1218'
+          MIT License
+          
+          Copyright (c) 2026 Antigravity Chinese Localization Contributors
+          
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+          
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+          
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          END_SOURCE_1218
+          cat > labels.json <<'END_SOURCE_1218'
+          {
+            "File": "文件",
+            "Edit": "编辑",
+            "View": "视图",
+            "Window": "窗口",
+            "Workspace": "工作区",
+            "Help": "帮助",
+            "New Window": "新建窗口",
+            "Close Window": "关闭窗口",
+            "Close": "关闭",
+            "Quit": "退出",
+            "Quit Antigravity": "退出 Antigravity",
+            "Exit": "退出",
+            "Undo": "撤销",
+            "Redo": "重做",
+            "Cut": "剪切",
+            "Copy": "复制",
+            "Paste": "粘贴",
+            "Paste and Match Style": "粘贴并匹配样式",
+            "Select All": "全选",
+            "Reload": "重新加载",
+            "Force Reload": "强制重新加载",
+            "Toggle Developer Tools": "切换开发者工具",
+            "Actual Size": "实际大小",
+            "Reset Zoom": "重置缩放",
+            "Zoom": "缩放",
+            "Zoom In": "放大",
+            "Zoom Out": "缩小",
+            "Toggle Full Screen": "切换全屏",
+            "Minimize": "最小化",
+            "Maximize": "最大化",
+            "Show Window": "显示窗口",
+            "Open Antigravity": "打开 Antigravity",
+            "Connect to WSL": "连接到 WSL",
+            "Reopen Locally": "在本地重新打开",
+            "Check for Updates": "检查更新",
+            "Check for Updates...": "检查更新…",
+            "No updates available": "当前已是最新版本",
+            "Create Project": "创建项目",
+            "Command Palette": "命令面板",
+            "Docs": "官方文档",
+            "Documentation": "文档",
+            "About": "关于",
+            "About Antigravity": "关于 Antigravity",
+            "Settings": "设置",
+            "Launcher Settings...": "启动器设置...",
+            "Preferences": "偏好设置",
+            "Close Tab": "关闭标签页",
+            "Close Other Tabs": "关闭其他标签页",
+            "Close Tabs to the Left": "关闭左侧标签页",
+            "Close Tabs to the Right": "关闭右侧标签页",
+            "Rename": "重命名",
+            "Pin": "置顶",
+            "Unpin": "取消置顶",
+            "Pin This Conversation": "置顶当前对话",
+            "Unpin This Conversation": "取消置顶当前对话",
+            "Pin Project": "置顶项目",
+            "Unpin Project": "取消置顶项目",
+            "Pin Entire Project": "置顶整个项目",
+            "Unpin Entire Project": "取消置顶整个项目",
+            "Mark Unread": "标为未读",
+            "Mark Read": "标为已读",
+            "Conversation Name": "对话名称",
+            "Conversation ID": "对话 ID",
+            "Project Name": "项目名称",
+            "Split": "拆分视图",
+            "Split Right": "向右拆分",
+            "Split Down": "向下拆分",
+            "Replace with New": "替换为新对话",
+            "Remove from Split": "移出拆分视图",
+            "Stop": "停止",
+            "Archive": "归档",
+            "Delete": "删除",
+            "Restore": "恢复",
+            "Delete Permanently": "永久删除",
+            "Copy Project Name": "复制项目名称",
+            "Project Settings": "项目设置",
+            "Show in File Explorer": "在文件资源管理器中显示",
+            "Reveal in File Explorer": "在文件资源管理器中显示",
+            "Show in Finder": "在访达中显示",
+            "Reveal in Finder": "在访达中显示",
+            "Delete Project": "删除项目",
+            "Copy Image": "复制图片",
+            "Save Image": "保存图片",
+            "Save Image As...": "图片另存为...",
+            "Copy Message": "复制消息",
+            "Undo to Here": "撤销至此处",
+            "Edit Message": "编辑消息",
+            "Copy Code": "复制代码",
+            "Copy Link": "复制链接",
+            "Copy Link Address": "复制链接地址",
+            "Open Link": "打开链接",
+            "Inspect Element": "检查元素",
+            "just now": "刚刚",
+            "Just now": "刚刚",
+            "yesterday": "昨天",
+            "Yesterday": "昨天",
+            "Keep Open": "保持打开",
+            "Pin Tab": "固定标签页",
+            "Unpin Tab": "取消固定标签页",
+            "Back": "后退",
+            "Forward": "前进",
+            "Open in External Browser": "在外部浏览器中打开",
+            "Open Link in New Tab": "在新标签页中打开链接",
+            "Open Link in External Browser": "在外部浏览器中打开链接",
+            "Comment": "批注",
+            "Quote": "引用",
+            "Copy File Path": "复制文件路径",
+            "Copy File Name": "复制文件名",
+            "Copy Relative Path": "复制相对路径",
+            "Copy Path": "复制路径",
+            "Add to Chat": "添加到对话",
+            "Copy Content": "复制内容",
+            "Download File": "下载文件",
+            "Fork": "派生对话",
+            "Fork Conversation": "派生对话",
+            "Fork in Current Folder": "在当前文件夹中派生",
+            "Fork in New Git Worktree": "在新的 Git Worktree 中派生",
+            "Upload to Agent": "上传到智能体",
+            "Checking for Updates…": "正在检查更新…",
+            "Checking for Updates...": "正在检查更新…",
+            "Downloading Update...": "正在下载更新…",
+            "Download Update": "下载更新",
+            "Restart to Update": "重启并更新",
+            "Check for Updates…": "检查更新…",
+            "Learn More": "了解更多",
+            "Settings…": "设置…",
+            "New Tab": "新建标签页",
+            "Services": "服务",
+            "Hide Antigravity": "隐藏 Antigravity",
+            "Hide Others": "隐藏其他应用",
+            "Show All": "全部显示",
+            "Find": "查找",
+            "Speech": "语音",
+            "Start Speaking": "开始朗读",
+            "Stop Speaking": "停止朗读",
+            "Substitutions": "替换",
+            "Show Substitutions": "显示替换",
+            "Hide Substitutions": "隐藏替换",
+            "Smart Copy/Paste": "智能拷贝与粘贴",
+            "Smart Quotes": "智能引号",
+            "Smart Dashes": "智能破折号",
+            "Smart Links": "智能链接",
+            "Text Replacement": "文本替换",
+            "Writing Direction": "书写方向",
+            "Toggle Fullscreen": "切换全屏",
+            "Enter Full Screen": "进入全屏幕",
+            "Exit Full Screen": "退出全屏幕",
+            "Bring All to Front": "前置全部窗口",
+            "Front": "全部置于前台",
+            "Find…": "查找…",
+            "Find...": "查找…",
+            "Help Center": "帮助中心",
+            "Show Spelling and Grammar": "显示拼写和语法",
+            "Spelling and Grammar": "拼写和语法",
+            "Show Previous Tab": "显示上一个标签页",
+            "Show Next Tab": "显示下一个标签页",
+            "Move Tab to New Window": "将标签页移到新窗口",
+            "Merge All Windows": "合并所有窗口",
+            "Close Other Windows": "关闭其他窗口",
+            "Show Tab Bar": "显示标签栏",
+            "Hide Tab Bar": "隐藏标签栏",
+            "Move & Resize": "移动并调整大小",
+            "Fill": "填充",
+            "Center": "居中",
+            "Search": "搜索",
+            "Find in Page": "在页面中查找",
+            "Open Debug Console": "打开调试控制台",
+            "Toggle Debug Console": "切换调试控制台",
+            "New Conversation": "新建对话",
+            "Close All": "全部关闭",
+            "Select Previous Tab": "选择上一个标签页",
+            "Select Next Tab": "选择下一个标签页",
+            "Learn More...": "了解更多…"
+          }
+          END_SOURCE_1218
+          cat > menu.cjs <<'END_SOURCE_1218'
+          'use strict'
+          // Menu labels from AntigravityZH (MIT, Keinx), plus the YunZhan macOS labels.
+          // Run only in the newly launched signed app. No user text or menu text leaves the app.
+          module.exports = function setup({Menu,app},labels,report){
+           if(process.platform!=='darwin'||app.getVersion()!=='2.41.2'||app.getName()!=='Antigravity')return false
+           const groups=new Set(['Antigravity','File','Edit','View','Window','Help','文件','编辑','视图','显示','窗口','帮助'])
+           const commands=['Check for Updates','Restart to Update']
+           const states=['Checking for Updates...','Downloading Update...']
+           const tracked=new WeakSet()
+           function translate(item){
+             const current=item.label
+             const value=Object.hasOwn(labels,current)?labels[current]:undefined
+             if(!value||current===value||item.type==='separator')return false
+             // The update command is dispatched by its English state in 2.41.2.
+             if(item.id==='check-for-updates'&&!tracked.has(item)){
+               if(typeof item.click!=='function')return false
+               const original=item.click
+               const adapted=function(self,win,event){
+                 const step=commands.find(v=>v===item.label||labels[v]===item.label)
+                 if(step)return original.call(item,{label:step},win,event)
+               }
+               try{item.click=adapted}catch{return false}
+               if(item.click!==adapted)return false
+               tracked.add(item)
+             }
+             if(item.id==='check-for-updates'&&![...commands,...states].includes(current))return false
+             item.label=value
+             return item.label===value
+           }
+           function update(){
+             const menu=Menu.getApplicationMenu()
+             if(!menu||!menu.items?.length)return
+             // 2.41.2 uses literal English titles while adding its own File/Edit/View
+             // commands. Keep the default Electron menu intact until setup has finished.
+             const file=menu.items.find(it=>['File','文件'].includes(it.label))
+             if(!file?.submenu?.items?.some(it=>['New Window','新建窗口'].includes(it.label))||
+                !menu.items[0]?.submenu?.items?.some(it=>it.id==='check-for-updates'))return
+             let edits=0,recognized=0
+             for(const entry of menu.items){
+               const title=entry.label
+               const appGroup=entry===menu.items[0]
+               if(!appGroup&&!groups.has(title))continue
+               if(translate(entry))edits++
+               const windowGroup=['Window','窗口'].includes(title)
+               for(const item of entry.submenu?.items||[]){
+                 if(item.type==='separator')continue
+                 const prev=item.label
+                 if(windowGroup&&!['minimize','zoom','front','window','close'].includes(String(item.role||'').toLowerCase())&&
+                    !['Minimize','Zoom','Bring All to Front','Front','最小化','缩放','前置全部窗口','全部置于前台'].includes(prev))break
+                 if(translate(item))edits++
+                 if(windowGroup&&['Bring All to Front','Front','前置全部窗口','全部置于前台'].includes(prev))break
+                 if(['Speech','语音','Substitutions','替换','Writing Direction','书写方向'].includes(prev)){
+                   for(const sub of item.submenu?.items||[])if(translate(sub))edits++
+                 }
+               }
+               if(['文件','编辑','视图','显示','窗口'].includes(entry.label))recognized++
+             }
+             if(edits)Menu.setApplicationMenu(menu)
+             if(recognized===4&&!confirmed&&file.submenu.items.some(it=>it.label==='新建窗口')){
+               confirmed=true;report()
+             }
+           }
+           let confirmed=false
+           function sync(){try{update()}catch{}}
+           app.whenReady().then(()=>{
+             for(const ms of [100,350,750,1200,2000,3000,5000,8000])setTimeout(sync,ms).unref()
+             app.on('browser-window-created',()=>setTimeout(sync,150).unref())
+             app.on('browser-window-focus',sync)
+             // Electron's updater can change its menu between checks.
+             const loop=setInterval(sync,3500);loop.unref()
+             app.once('will-quit',()=>clearInterval(loop))
+           })
+           return true
+          }
+          END_SOURCE_1218
+          cat > upstream.cjs <<'END_SOURCE_1218'
+          'use strict';
+          
+          const fs = require('fs');
+          const os = require('os');
+          const path = require('path');
+          const { execFileSync, spawn } = require('child_process');
+          const { EventEmitter } = require('events');
+          const { setTimeout: sleep } = require('timers/promises');
+          const DOM_TRANSLATOR_INJECTION = fs.readFileSync(path.join(__dirname,'zh.js'),'utf8');
+          
+          // Official Google stable channel identity, verified against macOS 2.37.0.
+          // Review the requirement against a verified official build if the channel identity changes.
+          const GOOGLE_SIGNATURE = 'identifier "com.google.antigravity" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"';
+          const WORLD = 'Antigravity Chinese Localization';
+          const HUB_BRIDGE = "typeof window.electronNative?.minimize === 'function' && typeof window.extensions?.sendAuthorities === 'function'";
+          const LAUNCH_GUIDANCE = '请保存工作并正常退出 Antigravity，再运行 node localize.js --launch-signed。';
+          const PRESERVED_APP_GUIDANCE = '官方 Antigravity 可能仍在以英文运行（未强制结束进程）。如需重新启用中文，' + LAUNCH_GUIDANCE + ' 排障可设置 ANTIGRAVITY_LAUNCH_DEBUG=1。';
+          
+          function formatPreservedAppError(error) {
+            const message = String(error?.message || '汉化未能完成。').trim();
+            if (message.includes('以英文运行')) return new Error(message);
+            const base = message.endsWith(LAUNCH_GUIDANCE)
+              ? message.slice(0, -LAUNCH_GUIDANCE.length).trim()
+              : message;
+            const separator = !base || /[。！？.!?]$/.test(base) ? '' : '。';
+            return new Error((base ? base + separator + ' ' : '') + PRESERVED_APP_GUIDANCE);
+          }
+          
+          function resolveMacApp(appPath, home = os.homedir()) {
+            if (appPath) return path.resolve(appPath);
+            const userApp = path.join(home, 'Applications', 'Antigravity.app');
+            return fs.existsSync(userApp) ? userApp : '/Applications/Antigravity.app';
+          }
+          
+          function verifyOfficialApp(app, run = execFileSync) {
+            const options = { stdio: 'ignore', timeout: 30000 };
+            try {
+              run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R=' + GOOGLE_SIGNATURE, app], options);
+              run('/usr/sbin/spctl', ['--assess', '--type', 'execute', app], options);
+            } catch (_) {
+              throw new Error('应用无法通过 Google 原版签名与 macOS 安全检查。请确认应用路径，或从 Google 官网安装完整原版后重试。');
+            }
+          }
+          
+          function connectPipe(input, output) {
+            const pending = new Map();
+            const events = new EventEmitter();
+            let id = 0;
+            let failure;
+            let buffer = '';
+            const onData = data => {
+              if (failure) return;
+              buffer += data;
+              let boundary;
+              while ((boundary = buffer.indexOf('\0')) !== -1) {
+                const message = buffer.slice(0, boundary);
+                buffer = buffer.slice(boundary + 1);
+                let reply;
+                try { reply = JSON.parse(message); } catch (_) { close(); return; }
+                if (!reply || typeof reply !== 'object') { close(); return; }
+                if (reply.id !== undefined) {
+                  pending.get(reply.id)?.(reply.error && new Error(reply.error.message), reply.result);
+                } else if (reply.method) {
+                  events.emit('message', reply);
+                }
+              }
+              if (buffer.length > 8 * 1024 * 1024) close();
+            };
+            const close = () => {
+              if (failure) return;
+              failure = new Error('Antigravity 的本地调试连接已关闭。');
+              buffer = '';
+              input.off?.('error', close);
+              output.off?.('error', close);
+              output.off?.('end', close);
+              output.off?.('data', onData);
+              for (const finish of Array.from(pending.values())) finish(failure);
+              events.emit('disconnect', failure);
+            };
+            input.on('error', close);
+            output.on('error', close);
+            output.once('end', close);
+            output.setEncoding('utf8').on('data', onData);
+            const send = (method, params = {}, sessionId, timeoutMs = 6000) => new Promise((resolve, reject) => {
+              if (failure) return reject(failure);
+              const request = ++id;
+              const finish = (error, result) => {
+                clearTimeout(timer);
+                pending.delete(request);
+                if (error) reject(error);
+                else resolve(result);
+              };
+              const timer = setTimeout(() => finish(new Error('连接 Antigravity 超时。')), timeoutMs);
+              pending.set(request, finish);
+              try {
+                input.write(JSON.stringify({ id: request, method, params, sessionId }) + '\0');
+              } catch (err) {
+                finish(err);
+              }
+            });
+            return { send, events, close };
+          }
+          
+          function hubOrigin(url) {
+            try {
+              const address = new URL(url);
+              // Antigravity 2.40.0 switched WINDOW_ORIGIN from https://127.0.0.1 to http://127.0.0.1.
+              if ((address.protocol === 'https:' || address.protocol === 'http:') && address.hostname === '127.0.0.1' && address.port) {
+                return address.origin;
+              }
+            } catch (_) {}
+            return null;
+          }
+          
+          function describeUrlSafe(url) {
+            if (typeof url !== 'string' || !url) {
+              return { protocol: 'empty', isLoopback127: false, hasPort: false, isPlugin: false };
+            }
+            try {
+              const address = new URL(url);
+              return {
+                protocol: address.protocol,
+                isLoopback127: address.hostname === '127.0.0.1',
+                hasPort: Boolean(address.port),
+                isPlugin: address.protocol === 'plugin:',
+              };
+            } catch (_) {
+              return { protocol: 'invalid', isLoopback127: false, hasPort: false, isPlugin: false };
+            }
+          }
+          
+          function monitorWindows(send, events, onReady, onError, onDebug = () => {}) {
+            const pages = new Map();
+            const sessions = new Map();
+          
+            function attachSession(sessionId, page) {
+              const session = { page, enabled: false, source: null, scriptId: null, queue: Promise.resolve() };
+              sessions.set(sessionId, session);
+              return session;
+            }
+          
+            function schedule(sessionId, work) {
+              const session = sessions.get(sessionId);
+              if (!session) return;
+              session.queue = session.queue.then(async () => {
+                if (sessions.has(sessionId)) await work(session);
+              }).catch(error => {
+                // Navigation or a closing window can invalidate a just-discovered frame/world.
+                if (sessions.has(sessionId) &&
+                    !/execution context (?:was destroyed|with given id)|cannot find context|no frame|frame.*not found|session with given id|target closed/i.test(error.message)) {
+                  onError(error);
+                }
+              });
+            }
+          
+            async function installWorld(sessionId, session, origin) {
+              if (session.source && session.origin === origin) return;
+              if (session.scriptId) {
+                await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: session.scriptId }, sessionId);
+              }
+              const trustedOrigin = JSON.stringify(origin);
+              const source = `if ((window === window.top && location.origin === ${trustedOrigin})) {
+                ${DOM_TRANSLATOR_INJECTION}
+              }\nwindow.__agyDomTranslatorInitialized === true`;
+              const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+                source,
+                worldName: WORLD,
+              }, sessionId);
+              session.origin = origin;
+              session.source = source;
+              session.scriptId = identifier;
+            }
+          
+            async function injectExisting(sessionId, session, tree) {
+              const { frame, childFrames = [] } = tree;
+              if (hubOrigin(frame.url) === session.origin) {
+                const { executionContextId } = await send('Page.createIsolatedWorld', {
+                  frameId: frame.id, worldName: WORLD,
+                }, sessionId);
+                const result = await send('Runtime.evaluate', {
+                  expression: session.source, contextId: executionContextId, returnByValue: true,
+                }, sessionId);
+                if (result?.exceptionDetails) throw new Error('无法在 Antigravity 窗口加载中文词典。');
+                for (const child of childFrames) await injectExisting(sessionId, session, child);
+                if(result?.result?.value!==true)return false;
+                // Empty test profile. Only return a boolean, never any window content.
+                const labelProbe = "Array.from(document.querySelectorAll('button,a,span,h1,h2,div')).some(el=>el.getClientRects().length && el.childElementCount<3 && /^(登录|继续|开始使用|欢迎使用 Antigravity|使用 Google 继续|使用 Google 账户登录|登录 Antigravity)$/.test(el.innerText?.trim()))"
+                for(let i=0;i<40;i++){
+                  const test=await send('Runtime.evaluate',{expression:labelProbe,contextId:executionContextId,returnByValue:true},sessionId)
+                  if(test?.result?.value===true){ console.log('PASS visible Chinese welcome or login label');return true }
+                  await sleep(500)
+                }
+                console.log('STOP no translated welcome labels observed')
+                return false;
+              }
+              for (const child of childFrames) await injectExisting(sessionId, session, child);
+              return false;
+            }
+          
+            async function enableSession(sessionId, session) {
+              if (session.enabled) return;
+              await send('Page.enable', {}, sessionId);
+              await send('Target.setAutoAttach', {
+                autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+                filter: [{ type: 'iframe', exclude: false }, { exclude: true }],
+              }, sessionId);
+              session.enabled = true;
+            }
+          
+            async function localizePage(sessionId, session) {
+              await enableSession(sessionId, session);
+              const { frameTree } = await send('Page.getFrameTree', {}, sessionId);
+              const origin = hubOrigin(frameTree.frame.url);
+              if (origin === session.page.origin) return;
+              session.page.origin = null;
+              if (!origin) {
+                onDebug({ step: 'localize-page', ...describeUrlSafe(frameTree.frame.url), originMatched: false });
+                return;
+              }
+              // The official preload exposes this bridge in both local and SSH Hub windows.
+              const probe = await send('Runtime.evaluate', {
+                expression: HUB_BRIDGE, returnByValue: true,
+              }, sessionId);
+              const bridgeOk = probe?.result?.value === true;
+              onDebug({
+                step: 'probe',
+                ...describeUrlSafe(frameTree.frame.url),
+                bridgeOk,
+                hasException: Boolean(probe?.exceptionDetails),
+              });
+              if (!bridgeOk) return;
+          
+              await installWorld(sessionId, session, origin);
+              const injected = await injectExisting(sessionId, session, frameTree);
+              onDebug({ step: 'inject', injected: Boolean(injected) });
+              if (!injected) return;
+              session.page.origin = origin;
+              for (const [id, subframe] of sessions) {
+                if (id !== sessionId && subframe.page === session.page) schedule(id, frame => localizeSubframe(id, frame));
+              }
+              onReady();
+            }
+          
+            async function localizeSubframe(sessionId, session) {
+              if (!session.page.origin) return;
+              await enableSession(sessionId, session);
+              const { frameTree } = await send('Page.getFrameTree', {}, sessionId);
+              const isPlugin = false;
+              onDebug({ step: 'localize-subframe', isPlugin });
+              if (!isPlugin || !session.page.origin) return;
+              await installWorld(sessionId, session, session.page.origin);
+              await injectExisting(sessionId, session, frameTree);
+            }
+          
+            async function discover(target, eventName = '') {
+              const matchedHubOrigin = Boolean(hubOrigin(target?.url));
+              const alreadyTracked = pages.has(target?.targetId);
+              onDebug({
+                step: 'target',
+                event: eventName || 'discover',
+                targetType: target?.type || 'unknown',
+                ...describeUrlSafe(target?.url),
+                matchedHubOrigin,
+                alreadyTracked,
+              });
+              if (target?.type !== 'page' || !matchedHubOrigin || alreadyTracked) return;
+              const page = {};
+              pages.set(target.targetId, page);
+              try {
+                const { sessionId } = await send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+                if (!pages.has(target.targetId)) return;
+                page.sessionId = sessionId;
+                attachSession(sessionId, page);
+                onDebug({ step: 'attach', ok: true });
+                schedule(sessionId, session => localizePage(sessionId, session));
+              } catch (error) {
+                pages.delete(target.targetId);
+                onDebug({ step: 'attach', ok: false });
+                if (!/no target|target.*not found/i.test(error.message)) onError(error);
+              }
+            }
+          
+            events.on('message', ({ method, params, sessionId }) => {
+              const parent = sessions.get(sessionId);
+              if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
+                void discover(params.targetInfo, method);
+              } else if (method === 'Target.targetDestroyed') {
+                const page = pages.get(params.targetId);
+                if (!page) return;
+                pages.delete(params.targetId);
+                for (const [id, session] of sessions) if (session.page === page) sessions.delete(id);
+              } else if (method === 'Target.attachedToTarget' && parent && params.targetInfo.type === 'iframe') {
+                attachSession(params.sessionId, parent.page);
+                schedule(params.sessionId, session => localizeSubframe(params.sessionId, session));
+              } else if (method === 'Target.detachedFromTarget') {
+                const session = sessions.get(params.sessionId);
+                sessions.delete(params.sessionId);
+                if (session?.page.sessionId === params.sessionId) {
+                  for (const [id, page] of pages) if (page === session.page) pages.delete(id);
+                }
+              } else if (parent && (method === 'Page.domContentEventFired' || method === 'Page.frameNavigated' || method === 'Page.loadEventFired')) {
+                const isSubframe = parent.page.sessionId !== sessionId;
+                onDebug({ step: 'page-event', event: method, isSubframe });
+                const localize = isSubframe ? localizeSubframe : localizePage;
+                schedule(sessionId, session => localize(sessionId, session));
+              }
+            });
+          }
+          
+          
+          module.exports={verifyOfficialApp,connectPipe,monitorWindows}
+          END_SOURCE_1218
+          cat > session.cjs <<'END_SOURCE_1218'
+          'use strict'
+          // macOS 2.41.2 only. No URL, script or client supplied by the user.
+          // Menu approach adapted from Keinx/AntigravityZH. Window translator uses the
+          // community's anonymous pipe. Both upstream MIT licenses are bundled.
+          const fs=require('node:fs'), path=require('node:path'),net=require('node:net')
+          const {spawn}=require('node:child_process')
+          const {setTimeout:delay}=require('node:timers/promises')
+          const {connectPipe,monitorWindows}=require('./upstream.cjs')
+          const bin=path.resolve('vendor/Antigravity.app/Contents/MacOS/Antigravity')
+          const labels=JSON.parse(fs.readFileSync(path.join(__dirname,'labels.json'),'utf8'))
+          const setup=require('./menu.cjs')
+          // The initializer does not wait on the UI. Close the debug listener first.
+          function startMenu(install,dictionary){
+           const inspector=process.getBuiltinModule('node:inspector')
+           if(!inspector)return 'unsupported'
+           const out=v=>process.stderr.write('\nYZMENUCHECK '+v+'\n')
+           setTimeout(()=>{
+             inspector.close()
+             if(inspector.url())return
+             out('closed')
+             let tries=0
+             function ready(){
+               try{
+                 const electron=process.mainModule?.require('electron')
+                 if(electron?.app&&install(electron,dictionary,()=>out('translated')))return
+               }catch{}
+               if(++tries<80)setTimeout(ready,100).unref()
+               else out('unavailable')
+             }
+             ready()
+           },80)
+           return 'scheduled'
+          }
+          function onLaunch(child){
+           let closed=false,shown=false,port=0,armed=false,seen=false,buffer='',done=false
+           const ready=new Promise(resolve=>{
+             const end=(ok)=>{if(!done){done=true;clearTimeout(deadline);resolve(ok)}}
+             const deadline=setTimeout(()=>end(false),18000)
+             child.once('exit',()=>end(false))
+             child.stderr.setEncoding('utf8')
+             child.stderr.on('data',data=>{
+               if(done)return
+               buffer=(buffer+data).slice(-8192)
+               for(;;){
+                 const at=buffer.indexOf('\n')
+                 if(at<0)return
+                 const line=buffer.slice(0,at).trim()
+                 buffer=buffer.slice(at+1)
+                 if(line==='YZMENUCHECK closed'){closed=true;console.log('PASS temporary listener closed in app')}
+                 if(line==='YZMENUCHECK translated'){shown=true;console.log('PASS 4 top-level labels and New Window in menu model')}
+                 if(line==='YZMENUCHECK unavailable'){console.log('STOP menu API unavailable');end(false)}
+                 if(shown&&closed&&armed)end(true)
+                 if(seen)continue
+                 const m=/^Debugger listening on (ws:\/\/127\.0\.0\.1:(\d{4,5})\/[0-9a-f-]{36})$/.exec(line)
+                 if(!m)continue
+                 seen=true;port=Number(m[2])
+                 if(port<1024||port>65535||child.exitCode!==null){end(false);return}
+                 // Only the endpoint emitted by this new signed child on its own stderr.
+                 const ws=new WebSocket(m[1])
+                 const timer=setTimeout(()=>ws.close(),3000)
+                 ws.addEventListener('error',()=>end(false))
+                 ws.addEventListener('open',()=>{
+                   const expression='('+startMenu+')('+setup+','+JSON.stringify(labels)+')'
+                   ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true}}))
+                 })
+                 ws.addEventListener('message',({data})=>{
+                   let msg
+                   try{msg=JSON.parse(data)}catch{return}
+                   if(msg.id!==1)return
+                   armed=msg.result?.result?.value==='scheduled'
+                   clearTimeout(timer);ws.close()
+                   if(!armed){console.log('STOP close callback unavailable');end(false)}
+                   if(shown&&closed&&armed)end(true)
+                 })
+               }
+             })
+           })
+           return ready.then(async ok=>{
+             if(!seen)console.log('STOP no local startup endpoint')
+             if(!ok||!closed||!armed)return false
+             const refused=()=>new Promise(resolve=>{
+               const sock=net.createConnection({host:'127.0.0.1',port})
+               sock.once('connect',()=>{sock.destroy();resolve(false)})
+               sock.once('error',e=>resolve(e.code==='ECONNREFUSED'))
+               sock.setTimeout(800,()=>{sock.destroy();resolve(false)})
+             })
+             if(!await refused())return false
+             await delay(400)
+             if(!await refused())return false
+             console.log('PASS localhost listener refused both reconnect checks')
+             return true
+           })
+          }
+          module.exports=async function run(isolated){
+           if(process.platform!=='darwin'||process.arch!=='x64')throw Error('not test machine')
+           const args=['--inspect=127.0.0.1:0','--remote-debugging-pipe','--lang=zh-CN','-AppleLanguages','(zh-Hans)']
+           const env={HOME:process.env.HOME,TMPDIR:process.env.TMPDIR,PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'en_US.UTF-8'}
+           if(isolated){
+             env.HOME=env.CFFIXED_USER_HOME=isolated
+             args.push('--user-data-dir='+path.join(isolated,'profile'))
+           }
+           const child=spawn(bin,args,{env,stdio:['ignore','ignore','pipe','pipe','pipe'],cwd:env.HOME})
+           const shutdown=()=>{
+             if(child.exitCode===null&&child.pid)require('node:child_process').execFile('./quit',[String(child.pid)],()=>{})
+           }
+           const deadline=setTimeout(shutdown,60000)
+           child.once('exit',()=>clearTimeout(deadline))
+           const exit=new Promise(resolve=>{child.once('error',()=>resolve(-1));child.once('exit',code=>resolve(code))})
+           let ok=false,workspace=false
+           const pipe=connectPipe(child.stdio[3],child.stdio[4])
+           const progress=onLaunch(child).then(valid=>{
+             ok=valid
+             if(!valid){
+               console.log('STOP check startup and quit from menu')
+               shutdown()
+               return
+             }
+             monitorWindows(pipe.send,pipe.events,()=>{
+               if(!workspace)console.log('PASS private window translation ready')
+               if(!workspace)setTimeout(shutdown,3000)
+               workspace=true
+             },()=>{})
+             return pipe.send('Target.setDiscoverTargets',{discover:true},undefined,35000).catch(()=>{})
+           }).catch(()=>{ok=false})
+           const code=await exit
+           pipe.close();pipe.events.removeAllListeners()
+           child.stdio[3]?.destroy();child.stdio[4]?.destroy()
+           await progress
+           console.log('EXIT '+String(code)+' menu='+(+ok)+' window='+(+workspace))
+           return code===0 && ok && workspace
+          }
+          END_SOURCE_1218
+          cat > launch.cjs <<'END_SOURCE_1218'
+          'use strict';
+          const {execFileSync}=require('node:child_process')
+          const fs=require('node:fs'),crypto=require('node:crypto'),path=require('node:path')
+          const app=path.resolve('vendor/Antigravity.app')
+          const check=(b)=>{ if(!b)throw Error('unexpected release') }
+          function file(name){
+           const f=path.join(app,'Contents',name)
+           check(f===fs.realpathSync(f)&&fs.lstatSync(f).isFile())
+           return fs.readFileSync(f)
+          }
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex')
+          function verify(){
+           check(process.platform==='darwin'&&['x64','arm64'].includes(process.arch))
+           check(hash(file('Info.plist'))==='07da6968fded95bf11fb6a5ea428a8f767c507f2bbabae02188ac6cd344e353e')
+           check(['ce680ddb06cccebe814d9dccea437f90dbe9589280acb1e619204db340579154','77cdd5591d78dea01a33118f761277f0b9a94fd67cbfe926cef19422302319a3'].includes(hash(file('MacOS/Antigravity'))))
+           check(hash(file('Resources/app.asar'))==='e15441600d9bcd1e4237c83eed0981a77425f7ff1a51335685e08fb82e8bfe63')
+          }
+          function isRunning(){
+           try{execFileSync('/usr/bin/pgrep',['-x','Antigravity'],{stdio:'ignore'});return true}
+           catch(e){return e.status!==1}
+          }
+          
+          async function run(){
+           if(process.arch!=='x64'||process.platform!=='darwin'||isRunning())throw Error('Not an empty intel runner')
+           const {verifyOfficialApp}=require('./upstream.cjs')
+           const preflight=()=>{verify();verifyOfficialApp(app)}
+           preflight()
+           console.log('PASS exact Google build, trusted signature and resources')
+           const result=await require('./session.cjs')(null)
+           await new Promise(resolve=>setTimeout(resolve,2000))
+           preflight()
+           if(!result||isRunning())throw Error('Cannot certify translated startup and normal exit')
+           console.log('PASS normal exit, signature, resources and Gatekeeper recheck')
+          }
+          run().catch(e=>{console.error(e.message);process.exitCode=1})
+          END_SOURCE_1218
+          cat > quit.swift <<'END_SOURCE_1218'
+          import AppKit
+          guard CommandLine.arguments.count==2, let id=Int32(CommandLine.arguments[1]),
+                let instance=NSRunningApplication(processIdentifier:id),
+                instance.bundleIdentifier=="com.google.antigravity",
+                instance.bundleURL?.standardizedFileURL.path==FileManager.default.currentDirectoryPath+"/vendor/Antigravity.app"
+          else {exit(1)}
+          exit(instance.terminate() ? 0 : 2)
+          END_SOURCE_1218
+          
+          # MIT window translation engine with just twelve sample welcome strings, compressed for shell size.
+          base64 -D <<'ENGINE' | gzip -dc > zh.js
+          H4sIAAAAAAACCsS9aXcbx5Uw/N2/oqU3GQAWAYp0PJmhRuGhKdnmE20RqfjJkLROE2iSbQFoDBoQxZh6D73Ikqzdm7zIseVIluxY
+          ixPHWihZ58xPSQiQ/JS/8NylqruquhoAlXmfNzPHIrr2qlu37n53ZLO5nb96/Rl/NrvgV0vBQqER1Lbs3Mk/lpbKQdFt+EG1MB+E
+          japb8aBs68DgLwvb4f8Gti4tbZncOt9o1Ia29tG/4dDW6YJfLZabJS/MRq1r9aARFINyLlf3Gs16dcczYrTDh0de+t3hsYF/23d4
+          18jEyOHDO1/f6h1zi42tQ87rW0eDasOvNj34sXVt5cbayq2tfU701VnwG/POS0EwV6Yaq4+frH1wU3xw4voveQ1nvOHWG14Jq7Ue
+          LbdunOHKWLzPO9ag5vfPrN5fbt+6jh/HvQaMMRdiwfrtn9Ye36av/lzV8as0nU9WWo8/jD6O2T76VacROCMw27m6e9RvLMZ1tK9Q
+          f08wl+gDv5mDveKVi0HFs/Tb/u6r9SfnxR4YvcvZdNyw9R++bp+6J4Y6Dq1qbqPh1au4B5PT8DuYnfWLvls+UG7O+dVdXlis+zU8
+          Xqzx+vHjO57pf/bZZ5xn1dGd0Xm/6oWeswdAoez/nsDB2V2FDjys2r56duPzr5xa3SsHbslZvX/e+e24MxqUPOcVb+ao7y04rRPf
+          wyzXPn177cnK+p1Lf19+Y+3R+61bH7feO+vs2r/XWX3yefvda63bf1g7f/fvy29Cr9Txl/dbT95qf/Bg/cln/3j0KX4aKDitxyut
+          hx9ufLzS/uiWU/f+q+mFjbFS2Rt1y+UZt3jEWT/5bfvymfatldZP366dv/OPR2ehi9X7D52B5521G++tPj6/8dUlGBF6aZ/+U/vC
+          Bex4EDr+6g+td7+k+bQuft26/Wn7y5Prt+9i+yvfti49Xr1/a/3dN9fefLD68Gz7u6vc1tmfHcg5a3/4rn35x43l5dbJh9jbc7K3
+          9pvftf962zkQ1BtuuX8iCMoNv+ZsXL659vUb609Otleu4XYNbN9eCR3ovP3XNzY+XsYRv3ywtvK5UwmaoRcc9eqwF5fan/7QvngF
+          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
+          gWf+F5/szTXv3AEA
+          ENGINE
+          echo 'fd62683ccd358805b2299009dece7c48d8d96a7d8fe5f7f8eb41ded4a53c433b  zh.js' | shasum -a 256 -c -
+          swiftc quit.swift -o quit
+      - name: Verify the release, open the welcome page, check menus and quit normally
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/stand-alone"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.xz' -o node.tar.xz
+          echo '9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862  node.tar.xz' | shasum -a 256 -c -
+          tar -xf node.tar.xz node-v24.24.0-darwin-x64/bin/node
+          cp node-v24.24.0-darwin-x64/bin/node node-x64
+          echo '2e7ddcf69ddc3c213d7bf1e9d01cfa979e8b2d55473968f74c3f2f8d7de987b1  node-x64' | shasum -a 256 -c -
+          codesign --verify --strict ./node-x64
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/darwin-x64/Antigravity.dmg' -o ag.dmg
+          echo '18c735daf23004de439f34e839d83bebf55139a1a8c7cabcfde39b96d5ec02cf  ag.dmg' | shasum -a 256 -c -
+          mkdir mount-ag vendor
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount-ag" ag.dmg
+          trap 'hdiutil detach "$PWD/mount-ag"' EXIT
+          ditto mount-ag/Antigravity.app vendor/Antigravity.app
+          ./node-x64 launch.cjs
