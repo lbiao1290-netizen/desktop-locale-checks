@@ -1,0 +1,265 @@
+name: Antigravity Linux localization test
+on:
+  push:
+    branches: [qa/noble-release3-1218]
+permissions:
+  contents: none
+jobs:
+  test:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+            deb: pool/main/c/code/code_1.151.0-1797318014_amd64.deb
+            codeSha: 052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4
+            url: linux-x64
+            sha: bc92064975789aae9fed305cc466351fc94b77a037eab8d7fd87d1111d75dd8e
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            deb: pool/main/c/code/code_1.151.0-1797317939_arm64.deb
+            codeSha: 60c4a8f639727b73e179e742841f3acb975606746a0f907fedb2c461753af607
+            url: linux-arm
+            sha: 6451ebb426dfc2abd3c6a840c1791e8af35eff35463c9322f2cf36e381ea0d31
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Verify archives and prepare localization data
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/${{ matrix.url }}/Antigravity.tar.gz' -o Antigravity.tar.gz
+          echo '${{ matrix.sha }}  Antigravity.tar.gz' | sha256sum -c -
+          tar -xzf Antigravity.tar.gz --no-same-owner --no-same-permissions
+          mv 'Antigravity-${{ matrix.arch }}' client
+          curl -fsSL 'https://codeload.github.com/yiheng8023/antigravity-chinese/zip/refs/tags/v3.3.74' -o lang.zip
+          echo 'edb436fa2aa62f9533adf63ef46f07f0cafd80537be69a9c5f8ec06456fb2e8b  lang.zip' | sha256sum -c -
+          unzip -q lang.zip
+          mv antigravity-chinese-3.3.74 ag-src
+          cat > build.cjs <<'NODE'
+          'use strict'
+          const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path')
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex')
+          const src=p=>fs.readFileSync('ag-src/'+p,'utf8')
+          const manifest=src('docs/maintenance/antigravity-2.41.2.md')
+          const b=fs.readFileSync('client/resources/app.asar')
+          assert.equal(sha(b),'e15441600d9bcd1e4237c83eed0981a77425f7ff1a51335685e08fb82e8bfe63')
+
+          const original=b.readUInt32LE(4)+8
+          const head=JSON.parse(b.subarray(16,16+b.readUInt32LE(12)))
+          const files={}
+          function walk(h,p=''){
+           for(const [key,file] of Object.entries(h)){
+             if(file.files)walk(file.files,p+key+'/')
+             else if(!file.unpacked && file.offset!==undefined)files[p+key]=file
+           }
+          }
+          walk(head.files)
+          const load=n=>{const f=files[n],start=original+Number(f.offset);return b.subarray(start,start+f.size)}
+          assert.equal(JSON.parse(load('package.json')).version,'2.41.2')
+          const runtime=src('core/i18n-runtime.js'),dictionary=src('dict/zh-CN.json')
+          const plugin=src('core/official-plugin-description-source.js')
+          const published=src('dist/zh-CN.bundle.json')
+          assert(manifest.includes(sha(b)));assert.deepEqual([runtime,published,plugin].map(sha),["6e9a76095d1e647d8d02aae58aa076791cb6907f05c69112dc965ef19e7755a4", "2f67655edcc2292ab231c8d85b713949f323c8b2e1311afcc43dff8210a26987", "16fc13ae1981979caf6c7e0722aee93a86b225e8b1e92b9d472144a167358bbf"])
+          const catalog=JSON.parse(published)
+          assert.deepEqual(JSON.parse(dictionary),{exact:catalog.exact,patterns:catalog.patterns})
+          const dict=JSON.parse(dictionary);dict.exact["Sign in with Google"]="使用 Google 账号登录"
+          dict.officialPluginDescriptions=JSON.parse(src('dict/scoped/official-plugin-descriptions.json'))
+          const uiScript=';(()=>{\nif(window.top!==window||location.hostname!=="127.0.0.1"||!["http:","https:"].includes(location.protocol))return;\nwindow.__AGY_I18N_DATA__='+JSON.stringify(dict)+';\n'+runtime+'\n})();\n'
+          const attach=plugin.slice(plugin.indexOf('function installOfficial'),plugin.indexOf('module.exports')).trim()
+          const sourceCheck='('+attach+')('+JSON.stringify(dict.officialPluginDescriptions)+');'
+          const extra=uiScript+';if(window.top===window&&location.hostname==="127.0.0.1"&&["http:","https:"].includes(location.protocol)){require("electron").webFrame.executeJavaScript('+JSON.stringify(sourceCheck)+').catch(()=>{});}\n'
+          const cli=src('cli.js')
+          const methods=cli.slice(cli.indexOf('function patchMenuFile('),cli.indexOf('function runPreflightCheck('))
+          assert(!/\b(?:require|execSync|spawn|fetch|eval|Function|process)\b\s*[(.]/.test(methods))
+          const patches={ 'menu.js':'Menu','ipcHandlers.js':'IpcHandlers','ideInstall/wizardHtml.js':'IdeWizard','updater.js':'Updater','main.js':'Main','tray.js':'Tray','wsl.js':'Wsl','provisionSplash.js':'ProvisionSplash' }
+          const modified={'dist/preload.js':Buffer.concat([load('dist/preload.js'),Buffer.from('\n'+extra)])}
+          for(const [name,action]of Object.entries(patches)){
+           const n='dist/'+name
+           if(!files[n])continue
+           const s=load(n).toString()
+           const ctx=vm.createContext({text:s,dictionary},{codeGeneration:{strings:false,wasm:false}})
+           const transformed=vm.runInContext('const DICT_PATH="dict";const fs={readFileSync:p=>p===DICT_PATH?dictionary:text,writeFileSync:(p,s)=>{text=s},existsSync:()=>true};const patchSwarmFrames=s=>s;'+methods+'\npatch'+action+'File("i18n");text',ctx,{timeout:2200})
+           if(transformed!==s)modified[n]=Buffer.from(transformed)
+          }
+          for(const [k,v]of Object.entries(modified)){
+           new vm.Script(v.toString())
+           console.log(k,v.length-load(k).length)
+          }
+          const order=Object.keys(files).sort((a,b)=>Number(files[a].offset)-Number(files[b].offset))
+          let offset=0
+          const pieces=[]
+          for(const k of order){
+           const file=files[k]
+           const before=load(k),after=modified[k]||before
+           if(file.integrity)assert.equal(file.integrity.hash,sha(before))
+           if(modified[k]){
+            assert.equal(file.integrity.algorithm,'SHA256')
+            assert(after.length<file.integrity.blockSize)
+            file.size=after.length
+            file.integrity.hash=sha(after)
+            file.integrity.blocks=[sha(after)]
+           }
+           file.offset=String(offset);offset+=after.length
+           pieces.push(after)
+          }
+          const bytes=Buffer.from(JSON.stringify(head)),len=(bytes.length+3)&~3,chunk=Buffer.alloc(16+len)
+          ;[4,8+len,4+len,bytes.length].forEach((n,i)=>chunk.writeUInt32LE(n,4*i))
+          bytes.copy(chunk,16)
+          const output=Buffer.concat([chunk,...pieces])
+          fs.writeFileSync('ag-zh.asar',output)
+          fs.writeFileSync('ag-ui.js',uiScript)
+          fs.writeFileSync('ag-plan.json',JSON.stringify({from:sha(b),to:sha(output),modified:Object.keys(modified),size:output.length},null,2))
+          console.log(output.length,sha(output))
+
+          NODE
+          node build.cjs
+          echo '2c9f5e3b6050e6198070b7ebe54d432ed093d8838cd5b78a4761dd0e6488ce2a  ag-zh.asar' | sha256sum -c -
+          cat > delta.py <<'PYTHON'
+          from pathlib import Path
+          import struct,hashlib,json,difflib,os
+          os.chdir(Path(__file__).parent)
+          b1=Path('client/resources/app.asar').read_bytes()
+          b2=Path('ag-zh.asar').read_bytes()
+          plan=json.loads(Path('ag-plan.json').read_bytes())
+          def build(b):
+           head=json.loads(b[16:16+struct.unpack_from('<I',b,12)[0]])
+           start=8+struct.unpack_from('<I',b,4)[0]
+           files={'_header':(0,start)}
+           def walk(h,p=''):
+            for k,f in h.items():
+             if 'files' in f:walk(f['files'],p+k+'/')
+             elif 'offset'in f and not f.get('unpacked'):files[p+k]=(start+int(f['offset']),f['size'])
+           walk(head['files'])
+           return files
+          f1,f2=build(b1),build(b2)
+          assert set(f1)==set(f2)
+          # Emit reference spans for old bytes. Only localized text, metadata changes and new MIT strings are distributed.
+          patches=[]
+          def emit(pos,length,added=b''):
+           if length==0 and not added:return
+           if patches and patches[-1][0]+patches[-1][1]==pos and not patches[-1][2]:
+            last=patches.pop();patches.append((last[0],last[1]+length,added))
+           else:patches.append((pos,length,added))
+          def compare(x,y,offset):
+           i=j=0
+           for a,m,n in difflib.SequenceMatcher(None,x,y,autojunk=True).get_matching_blocks():
+            if m!=j:emit(offset+i,0,y[j:m])
+            if n:emit(offset+a,n)
+            i=a+n;j=m+n
+          def compareLines(x,y,offset):
+           import itertools
+           a=x.splitlines(keepends=True);b=y.splitlines(keepends=True)
+           left=list(itertools.accumulate([0]+list(map(len,a))))
+           right=list(itertools.accumulate([0]+list(map(len,b))))
+           for op,i,z,j,r in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if op=='equal':emit(offset+left[i],left[z]-left[i])
+            elif op!='delete':compare(x[left[i]:left[z]],y[right[j]:right[r]],offset+left[i])
+          for key,(start,length)in sorted(f2.items(),key=lambda v:v[1][0]):
+           pos,amount=f1[key]
+           x=b1[pos:pos+amount];y=b2[start:start+length]
+           if x==y:emit(pos,amount);continue
+           assert key=='_header'or key in plan['modified'],key
+           if key=='_header':
+            import re
+            def tokens(t):return re.findall(rb'[^,{}]+|[{},]',t)
+            a,c=tokens(x),tokens(y)
+            assert b''.join(a)==x and b''.join(c)==y
+            from itertools import accumulate
+            s=list(accumulate([0]+list(map(len,a))))
+            for op,i,z,j,r in difflib.SequenceMatcher(None,a,c,autojunk=True).get_opcodes():
+             if op=='equal':emit(s[i],s[z]-s[i])
+             elif op!='delete':emit(0,0,b''.join(c[j:r]))
+           elif y.startswith(x):emit(pos,len(x),y[len(x):])
+           else: compareLines(x,y,pos)
+          result=b''.join(b1[o:o+n]+t for o,n,t in patches)
+          if result!=b2:
+           k=next((i for i,(a,b)in enumerate(zip(result,b2))if a!=b),len(result))
+           print(k,len(result),len(b2),result[k:k+40],b2[k:k+40],[(n,c,d)for n,(c,d)in f2.items()if c<=k<c+d][:1])
+           raise ValueError('mismatch')
+          raw=b''.join(struct.pack('<iii',pos,n,len(t))+t for pos,n,t in patches)
+          Path('locale.bin').write_bytes(raw)
+          print(len(patches),len(raw),sum(len(t)for _,_,t in patches),hashlib.sha256(raw).hexdigest())
+          PYTHON
+          python3 -I delta.py
+      - name: Check package and missing dependency handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCBzdHJ1Y3QsaGFzaGxpYixvcyxwbGF0Zm9ybSxzeXMsdGVtcGZpbGUsc3VicHJvY2Vzcwpvcy51bWFzaygwbzA3NykKYmFzZT1QYXRoKF9fZmlsZV9fKS5yZXNvbHZlKCkucGFyZW50CmRlZiBjaGVjayhiLHJlYXNvbik6CiBpZiBub3QgYjpyYWlzZSBWYWx1ZUVycm9yKHJlYXNvbikKZGVmIGRpZ2VzdChmKToKIGg9aGFzaGxpYi5zaGEyNTYoKQogZm9yIGJsb2NrIGluIGl0ZXIobGFtYmRhOmYucmVhZCgxMDI0KjEwMjQpLGInJyk6aC51cGRhdGUoYmxvY2spCiByZXR1cm4gaC5oZXhkaWdlc3QoKQpkZWYgY2hlY2tzdW0ocCk6CiBjaGVjayhub3QgcC5pc19zeW1saW5rKCkgYW5kIHAuaXNfZmlsZSgpLCfmlofku7bmiJbnm67lvZXkuI3lj5fmlK/mjIHjgIInKQogd2l0aCBwLm9wZW4oJ3JiJylhcyBmOnJldHVybiBkaWdlc3QoZikKaW1wb3J0IHN0YXQKaGVscGVyPVBhdGgoJy91c3Ivc2hhcmUvY29kZS9jaHJvbWUtc2FuZGJveCcpCnBpbnM9ewogJ3g2NCc6KCdkN2QyYTI5YjZiZDI2NTk1MGE4M2Q1ODNhMzkwMWM1YjdkNmRhYmE2YWI3ZWNhOTQzOTA3NmJjZjk5MzQzY2M5JywnYTRmNmRmZDczMjVkZGQ1NWY5NGRkYzBjNDg3ZDIyNzI2ZDQwZWYwOTlkZWQ2NDc1ZDVkZmZlMjM2ZTI3Nzg5NicpLAogJ2FybTY0JzooJ2UzYmQzNDI4NjEwNWIyZWJiZGQwNTRkZmNiODMxM2JmZDkyMGZlZDI0Njg1NWRlMWZlNDViN2Y4MmViODAyNzcnLCcyNDNhY2ZhMGU2YmFiMDJiMzQ1ODBjMmY0MjY3MDRkY2QyNTZjNDA3MmY0OTQxOTJjMDJiMjI1NmVhNzc0MGJiJyl9CmRlZiB2YWxpZGF0ZShjcHUpOgogd2h5PSfpnIDopoHlt7Llronoo4XnmoTlvq7ova/lrpjmlrkgVlMgQ29kZSAxLjE1MS4wIERFQiDniYjlkozljLnphY3nmoTmspnnm5Lmlofku7bjgILor7fli7/mm7TmlLnns7vnu5/mnYPpmZDjgIInCiBjaGVjayhoZWxwZXIuaXNfZmlsZSgpIGFuZCBoZWxwZXIucmVzb2x2ZSgpPT1oZWxwZXIsd2h5KyfvvIjmlofku7bot6/lvoTvvIknKQogZm9yIHggaW4gW2hlbHBlciwqaGVscGVyLnBhcmVudHNdOgogIHM9eC5sc3RhdCgpCiAgY2hlY2socy5zdF91aWQ9PTAgYW5kIHMuc3RfZ2lkPT0wIGFuZCBub3Qgcy5zdF9tb2RlJjBvMDIyIGFuZCBub3QgeC5pc19zeW1saW5rKCksd2h5KyfvvIjmiYDmnInogIXmiJbmnYPpmZAgJytzdHIoeCkrJ++8iScpCiBjaGVjayhzdGF0LlNfSU1PREUoaGVscGVyLnN0YXQoKS5zdF9tb2RlKT09MG80NzU1IGFuZCBjaGVja3N1bShoZWxwZXIpPT1waW5zW2NwdV1bMF0sd2h5KyfvvIjniYjmnKzvvIknKQogcT1zdWJwcm9jZXNzLnJ1bihbJy91c3IvYmluL2Rwa2ctcXVlcnknLCctUycsc3RyKGhlbHBlcildLGNhcHR1cmVfb3V0cHV0PVRydWUsdGV4dD1UcnVlLGVudj17J1BBVEgnOicvdXNyL2JpbjovYmluJywnTENfQUxMJzonQyd9KQogY2hlY2socS5yZXR1cm5jb2RlPT0wIGFuZCBxLnN0ZG91dC5zdHJpcCgpPT0nY29kZTogJytzdHIoaGVscGVyKSx3aHkrJ++8iOi9r+S7tuadpea6kO+8iScpCmRlZiBydW4oYWN0aW9uKToKIGluc3RhbGw9YWN0aW9uPT0naW5zdGFsbCcKCiBjaGVjayhvcy5nZXR1aWQoKSE9MCBhbmQgc3lzLnBsYXRmb3JtPT0nbGludXgnLCfor7fkvb/nlKjmma7pgJogTGludXgg6LSm5oi344CCJykKIGNhc2VzPXsKICd4ODZfNjQnOigneDY0JywnYmM5MjA2NDk3NTc4OWFhZTlmZWQzMDVjYzQ2NjM1MWZjOTRiNzdhMDM3ZWFiOGQ3ZmQ4N2QxMTExZDc1ZGQ4ZScsJzNiYTkxMTRiN2ZiYWFmYWY1NDhmNzJjNWQxYmM4NmI3ZGM4MTA5OGE4NTM2MTc4NDM1OWMyYzExOTk2MjViZmMnKSwKICdhYXJjaDY0JzooJ2FybTY0JywnNjQ1MWViYjQyNmRmYzJhYmQzYzZhODQwYzE3OTFlOGFmMzVlZmYzNTQ2M2M5MzIyZjJjZjM2ZTM4MWVhMGQzMScsJ2NmNWM4ZDllMWIyZDZhZWQzZmRiZGZjOTkxYTExOWEyOGZiM2FiODkyMDBiMjFkYzA3MzUzZmI4MDExZmUwNmEnKX0KIGNoZWNrKHBsYXRmb3JtLm1hY2hpbmUoKSBpbiBjYXNlcywn5LuF5pSv5oyBIHg2NCDmiJYgQVJNNjTjgIInKQogY3B1LHRhcnNoYSxleGVzaGE9Y2FzZXNbcGxhdGZvcm0ubWFjaGluZSgpXQogaWYgYWN0aW9uIT0ncmVzdG9yZSc6dmFsaWRhdGUoY3B1KQogdmVuZG9yPWJhc2UvJ0FudGlncmF2aXR5LnRhci5neicKIGRlc3Q9YmFzZS8nQ2hpbmVzZScKIGFwcD1kZXN0LygnQW50aWdyYXZpdHktJytjcHUpCiBmaWxlPWFwcC8ncmVzb3VyY2VzL2FwcC5hc2FyJwogYmFja3VwPWZpbGUud2l0aF9zdWZmaXgoJy5hc2FyLm9yaWdpbmFsJykKIG9yaWdpbmFsPSdlMTU0NDE2MDBkOWJjZDFlNDIzN2M4M2VlZDA5ODFhNzc0MjVmN2ZmMWE1MTMzNTY4NWUwOGZiODJlOGJmZTYzJwogY2hpbmVzZT0nMmM5ZjVlM2I2MDUwZTYxOTgwNzBiN2ViZTU0ZDQzMmVkMDkzZDg4MzhjZDViNzhhNDc2MWRkMGU2NDg4Y2UyYScKIGlmIGluc3RhbGw6CiAgY2hlY2sobm90IGRlc3QuZXhpc3RzKCkgYW5kIG5vdCBkZXN0LmlzX3N5bWxpbmsoKSwn5bey5a2Y5Zyo5Ymv5pys77yM6K+35Yu/6KaG55uW44CCJykKICBjaGVjayh2ZW5kb3IuaXNfZmlsZSgpIGFuZCBub3QgdmVuZG9yLmlzX3N5bWxpbmsoKSwn6K+35bCG5a+55bqU6Iqv54mH55qE5a6Y5pa5IEFudGlncmF2aXR5LnRhci5neiDmlL7lhaXmnKznm67lvZXjgIInKQogIHdpdGggdmVuZG9yLm9wZW4oJ3JiJylhcyBmOgogICBjaGVjayhkaWdlc3QoZik9PXRhcnNoYSwn5LuF5pSv5oyB5a6Y5pa5IExpbnV4IDIuNDEuMiDlr7nlupToiq/niYfnmoTljp/niYjlronoo4XljIXjgIInKQogICBmLnNlZWsoMCkKICAgZGVzdC5ta2Rpcihtb2RlPTBvNzAwKQogICBzdWJwcm9jZXNzLnJ1bihbJy91c3IvYmluL3RhcicsJy0tbm8tc2FtZS1vd25lcicsJy0tbm8tc2FtZS1wZXJtaXNzaW9ucycsJy14emYnLCctJywnLUMnLHN0cihkZXN0KV0sc3RkaW49ZixlbnY9eydQQVRIJzonL3Vzci9iaW46L2Jpbid9LGNoZWNrPVRydWUpCiBjaGVjayhmaWxlLnJlc29sdmUoKT09ZmlsZSBhbmQgbm90IGFueShwLmlzX3N5bWxpbmsoKW9yIHAuc3RhdCgpLnN0X3VpZCE9b3MuZ2V0dWlkKCkgZm9yIHAgaW4gKGJhc2UsZGVzdCxhcHAsZmlsZS5wYXJlbnQsZmlsZSkpLCfor7fkvb/nlKjoh6rlt7HnmoTmma7pgJrmlofku7blpLnjgIInKQogY2hlY2soY2hlY2tzdW0oYXBwLydhbnRpZ3Jhdml0eScpPT1leGVzaGEsJ+W6lOeUqOeJiOacrOS4jeWMuemFjeOAgicpCiBjaGVjayhjaGVja3N1bShmaWxlKT09KG9yaWdpbmFsIGlmIGluc3RhbGwgZWxzZSBjaGluZXNlKSwn6LWE5rqQ54mI5pys5bey5Y+Y5YyW5oiW5bey57uP6L+Y5Y6f44CCJykKIGxvY2FsPWFwcC8nY2hyb21lLXNhbmRib3gnCiBzYXZlZD1hcHAvJ2Nocm9tZS1zYW5kYm94Lm9yaWdpbmFsJwogaWYgaW5zdGFsbDoKICBjaGVjayhjaGVja3N1bShsb2NhbCk9PXBpbnNbY3B1XVsxXSBhbmQgbm90IHNhdmVkLmV4aXN0cygpIGFuZCBub3Qgc2F2ZWQuaXNfc3ltbGluaygpLCfljp/lp4vmspnnm5Lmlofku7bkuI3ljLnphY3jgIInKQogZWxzZToKICBjaGVjayhsb2NhbC5pc19zeW1saW5rKCkgYW5kIG9zLnJlYWRsaW5rKGxvY2FsKT09c3RyKGhlbHBlcikgYW5kIGNoZWNrc3VtKHNhdmVkKT09cGluc1tjcHVdWzFdLCflia/mnKzmspnnm5LmiJblpIfku73lt7Llj5jljJbjgIInKQogaWYgYWN0aW9uPT0nc3RhcnQnOgogIG9zLmV4ZWN2KHN0cihhcHAvJ2FudGlncmF2aXR5JyksW3N0cihhcHAvJ2FudGlncmF2aXR5JyldKQogaWYgaW5zdGFsbDoKICBzcmM9ZmlsZS5yZWFkX2J5dGVzKCkKICBwYXRjaD0oYmFzZS8nbG9jYWxlLmJpbicpLnJlYWRfYnl0ZXMoKQogIGNoZWNrKGhhc2hsaWIuc2hhMjU2KHBhdGNoKS5oZXhkaWdlc3QoKT09JzNkNzEzMjAzNTA4M2ZlNjYwYzVlMTk0NWI2N2VmNjMxMjk5NWM1MTA2NGQ1ZGUzODliNzYxNzhjMTUzNGUyY2UnLCfor63oqIDmlofku7bkuI3lrozmlbTjgIInKQogIG91dD1ieXRlYXJyYXkoKQogIGk9MAogIHdoaWxlIGk8bGVuKHBhdGNoKToKICAgb2ZmLG4sbT1zdHJ1Y3QudW5wYWNrX2Zyb20oJzxpaWknLHBhdGNoLGkpO2krPTEyCiAgIGNoZWNrKG1pbihvZmYsbixtKT49MCBhbmQgb2ZmK248PWxlbihzcmMpIGFuZCBpK208PWxlbihwYXRjaCkgYW5kIGxlbihvdXQpK24rbTw9ODU1NTY3MCwn6K+t6KiA5paH5Lu25qC85byP6ZSZ6K+v44CCJykKICAgb3V0LmV4dGVuZChzcmNbb2ZmOm9mZituXSk7b3V0LmV4dGVuZChwYXRjaFtpOmkrbV0pO2krPW0KICBjaGVjayhoYXNobGliLnNoYTI1NihvdXQpLmhleGRpZ2VzdCgpPT1jaGluZXNlLCfkuK3mlofotYTmupDmoKHpqozlpLHotKXjgIInKQogIHdpdGggYmFja3VwLm9wZW4oJ3hiJylhcyBiOmIud3JpdGUoc3JjKQogZWxzZToKICBjaGVjayhjaGVja3N1bShiYWNrdXApPT1vcmlnaW5hbCwn5aSH5Lu957y65aSx5oiW5bey5Y+Y5YyW44CCJykKICBvdXQ9YmFja3VwLnJlYWRfYnl0ZXMoKQogd2l0aCB0ZW1wZmlsZS5OYW1lZFRlbXBvcmFyeUZpbGUoZGlyPWZpbGUucGFyZW50LGRlbGV0ZT1GYWxzZSlhcyB0bXA6CiAgdG1wLndyaXRlKG91dCk7dG1wLmZsdXNoKCk7b3MuZnN5bmModG1wLmZpbGVubygpKQogcGF0aD1QYXRoKHRtcC5uYW1lKQogdHJ5OgogIGNoZWNrKGNoZWNrc3VtKHBhdGgpPT0oY2hpbmVzZSBpZiBpbnN0YWxsIGVsc2Ugb3JpZ2luYWwpIGFuZCBjaGVja3N1bShiYWNrdXApPT1vcmlnaW5hbCBhbmQgY2hlY2tzdW0oZmlsZSk9PShvcmlnaW5hbCBpZiBpbnN0YWxsIGVsc2UgY2hpbmVzZSksJ+i1hOa6kOWHuueOsOWPmOWMluOAgicpCiAgaWYgaW5zdGFsbDoKICAgb3MubGluayhsb2NhbCxzYXZlZCkKICAgdHJ5OgogICAgd2l0aCB0ZW1wZmlsZS5UZW1wb3JhcnlEaXJlY3RvcnkoZGlyPWFwcCkgYXMgdDoKICAgICBsaW5rPVBhdGgodCkvJ2Nocm9tZS1zYW5kYm94JwogICAgIGxpbmsuc3ltbGlua190byhoZWxwZXIpCiAgICAgb3MucmVwbGFjZShsaW5rLGxvY2FsKQogICAgb3MucmVwbGFjZShwYXRoLGZpbGUpCiAgIGV4Y2VwdCBCYXNlRXhjZXB0aW9uOgogICAgb3MucmVwbGFjZShzYXZlZCxsb2NhbCkKICAgIHJhaXNlCiAgZWxzZToKICAgb3MucmVwbGFjZShzYXZlZCxsb2NhbCkKICAgdHJ5Om9zLnJlcGxhY2UocGF0aCxmaWxlKQogICBleGNlcHQgQmFzZUV4Y2VwdGlvbjoKICAgIG9zLnJlcGxhY2UobG9jYWwsc2F2ZWQpCiAgICBsb2NhbC5zeW1saW5rX3RvKGhlbHBlcikKICAgIHJhaXNlCiBmaW5hbGx5OgogIGlmIHBhdGguZXhpc3RzKCk6cGF0aC51bmxpbmsoKQogcHJpbnQoJ+S4reaWh+WJr+acrOW3sueUn+aIkOOAguivt+i/kOihjCBiYXNoIFN0YXJ0LnNo44CCJyBpZiBpbnN0YWxsIGVsc2UgJ+W3sui/mOWOn+WJr+acrOeahOeVjOmdoui1hOa6kOOAgicpCnRyeToKIGNoZWNrKGxlbihzeXMuYXJndik9PTIgYW5kIHN5cy5hcmd2WzFdIGluICgnaW5zdGFsbCcsJ3Jlc3RvcmUnLCdzdGFydCcpLCfor7fkvb/nlKjpmo/ljIXohJrmnKzjgIInKQogcnVuKHN5cy5hcmd2WzFdKQpleGNlcHQgKFZhbHVlRXJyb3IsRU9GRXJyb3IsS2V5Ym9hcmRJbnRlcnJ1cHQpIGFzIGU6c3lzLmV4aXQoc3RyKGUpIG9yICflt7Llj5bmtojjgIInKQpleGNlcHQgRXhjZXB0aW9uOnN5cy5leGl0KCfmnKrlrozmiJDvvIzor7fmo4Dmn6Xmlofku7bjgIHno4Hnm5jnqbrpl7Tlkoznm67lvZXmnYPpmZDjgILor7fkv53nlZnljp/niYjlronoo4XljIXjgIInKQo=' | base64 -d > lang.py
+          echo 'TUlUIExpY2Vuc2UKCkNvcHlyaWdodCAoYykgMjAyNiBBbnRpZ3Jhdml0eSBDaGluZXNlIExvY2FsaXphdGlvbiBDb250cmlidXRvcnMKClBlcm1pc3Npb24gaXMgaGVyZWJ5IGdyYW50ZWQsIGZyZWUgb2YgY2hhcmdlLCB0byBhbnkgcGVyc29uIG9idGFpbmluZyBhIGNvcHkKb2YgdGhpcyBzb2Z0d2FyZSBhbmQgYXNzb2NpYXRlZCBkb2N1bWVudGF0aW9uIGZpbGVzICh0aGUgIlNvZnR3YXJlIiksIHRvIGRlYWwKaW4gdGhlIFNvZnR3YXJlIHdpdGhvdXQgcmVzdHJpY3Rpb24sIGluY2x1ZGluZyB3aXRob3V0IGxpbWl0YXRpb24gdGhlIHJpZ2h0cwp0byB1c2UsIGNvcHksIG1vZGlmeSwgbWVyZ2UsIHB1Ymxpc2gsIGRpc3RyaWJ1dGUsIHN1YmxpY2Vuc2UsIGFuZC9vciBzZWxsCmNvcGllcyBvZiB0aGUgU29mdHdhcmUsIGFuZCB0byBwZXJtaXQgcGVyc29ucyB0byB3aG9tIHRoZSBTb2Z0d2FyZSBpcwpmdXJuaXNoZWQgdG8gZG8gc28sIHN1YmplY3QgdG8gdGhlIGZvbGxvd2luZyBjb25kaXRpb25zOgoKVGhlIGFib3ZlIGNvcHlyaWdodCBub3RpY2UgYW5kIHRoaXMgcGVybWlzc2lvbiBub3RpY2Ugc2hhbGwgYmUgaW5jbHVkZWQgaW4gYWxsCmNvcGllcyBvciBzdWJzdGFudGlhbCBwb3J0aW9ucyBvZiB0aGUgU29mdHdhcmUuCgpUSEUgU09GVFdBUkUgSVMgUFJPVklERUQgIkFTIElTIiwgV0lUSE9VVCBXQVJSQU5UWSBPRiBBTlkgS0lORCwgRVhQUkVTUyBPUgpJTVBMSUVELCBJTkNMVURJTkcgQlVUIE5PVCBMSU1JVEVEIFRPIFRIRSBXQVJSQU5USUVTIE9GIE1FUkNIQU5UQUJJTElUWSwKRklUTkVTUyBGT1IgQSBQQVJUSUNVTEFSIFBVUlBPU0UgQU5EIE5PTklORlJJTkdFTUVOVC4gSU4gTk8gRVZFTlQgU0hBTEwgVEhFCkFVVEhPUlMgT1IgQ09QWVJJR0hUIEhPTERFUlMgQkUgTElBQkxFIEZPUiBBTlkgQ0xBSU0sIERBTUFHRVMgT1IgT1RIRVIKTElBQklMSVRZLCBXSEVUSEVSIElOIEFOIEFDVElPTiBPRiBDT05UUkFDVCwgVE9SVCBPUiBPVEhFUldJU0UsIEFSSVNJTkcgRlJPTSwKT1VUIE9GIE9SIElOIENPTk5FQ1RJT04gV0lUSCBUSEUgU09GVFdBUkUgT1IgVEhFIFVTRSBPUiBPVEhFUiBERUFMSU5HUyBJTiBUSEUKU09GVFdBUkUuCg==' | base64 -d > LICENSE.txt
+          echo 'IyEvYmluL2Jhc2gKc2V0IC1ldW8gcGlwZWZhaWwKdW1hc2sgMDc3CmV4cG9ydCBQQVRIPS91c3IvYmluOi9iaW4KY2QgLS0gIiQoZGlybmFtZSAtLSAiJDAiKSIKaWYgW1sgJEVVSUQgPT0gMCBdXTsgdGhlbiBlY2hvICfor7fkvb/nlKjmma7pgJrotKbmiLfjgIInOyBleGl0IDE7IGZpCmlmICEgc2hhMjU2c3VtIC1jIFNIQTI1NlNVTVMgPi9kZXYvbnVsbDsgdGhlbiBlY2hvICfmlofku7bkuI3lrozmlbTvvIzor7fph43mlrDop6PljovjgIInOyBleGl0IDE7IGZpCmlmICEgZ3JlcCAtRXEgJ15JRD0iP3VidW50dSI/JCcgL2V0Yy9vcy1yZWxlYXNlIHx8ICEgZ3JlcCAtRXEgJ15WRVJTSU9OX0lEPSI/MjRcLjA0Ij8kJyAvZXRjL29zLXJlbGVhc2U7IHRoZW4KIGVjaG8gJ+S7hemAgueUqOS6jiBVYnVudHUgMjQuMDTvvIzlhbbku5bniYjmnKzmnKrlvIDmlL7jgIInOyBleGl0IDEKZmkKaWYgISBjb21tYW5kIC12IHB5dGhvbjMgPi9kZXYvbnVsbDt0aGVuIGVjaG8gJ+W9k+WJjeezu+e7n+ayoeaciSBQeXRob24gM+OAgic7ZXhpdCAxO2ZpCmV4ZWMgcHl0aG9uMyAtSSBsYW5nLnB5IGluc3RhbGwK' | base64 -d > Install.sh
+          echo 'IyEvYmluL2Jhc2gKc2V0IC1ldW8gcGlwZWZhaWwKdW1hc2sgMDc3CmV4cG9ydCBQQVRIPS91c3IvYmluOi9iaW4KY2QgLS0gIiQoZGlybmFtZSAtLSAiJDAiKSIKaWYgW1sgJEVVSUQgPT0gMCBdXTsgdGhlbiBlY2hvICfor7fkvb/nlKjmma7pgJrotKbmiLfjgIInOyBleGl0IDE7IGZpCmlmICEgc2hhMjU2c3VtIC1jIFNIQTI1NlNVTVMgPi9kZXYvbnVsbDsgdGhlbiBlY2hvICfmlofku7bkuI3lrozmlbTvvIzor7fph43mlrDop6PljovjgIInOyBleGl0IDE7IGZpCmVjaG8gJ+S/neWtmOW3peS9nOW5tuWujOWFqOmAgOWHuuWuouaIt+err+WQjuaMiSBZIOi/mOWOn+WJr+acrOOAgicKcmVhZCAtciBhbnN3ZXIKW1sgJGFuc3dlciA9PSBZIHx8ICRhbnN3ZXIgPT0geSBdXSB8fCBleGl0IDAKZXhlYyBweXRob24zIC1JIGxhbmcucHkgcmVzdG9yZQo=' | base64 -d > Restore.sh
+          echo 'IyEvYmluL2Jhc2gKc2V0IC1ldW8gcGlwZWZhaWwKdW1hc2sgMDc3CmV4cG9ydCBQQVRIPS91c3IvYmluOi9iaW4KY2QgLS0gIiQoZGlybmFtZSAtLSAiJDAiKSIKaWYgW1sgJEVVSUQgPT0gMCBdXTsgdGhlbiBlY2hvICfor7fkvb/nlKjmma7pgJrotKbmiLfjgIInOyBleGl0IDE7IGZpCmlmICEgc2hhMjU2c3VtIC1jIFNIQTI1NlNVTVMgPi9kZXYvbnVsbDsgdGhlbiBlY2hvICfmlofku7bkuI3lrozmlbTvvIzor7fph43mlrDop6PljovjgIInOyBleGl0IDE7IGZpCmlmICEgZ3JlcCAtRXEgJ15JRD0iP3VidW50dSI/JCcgL2V0Yy9vcy1yZWxlYXNlIHx8ICEgZ3JlcCAtRXEgJ15WRVJTSU9OX0lEPSI/MjRcLjA0Ij8kJyAvZXRjL29zLXJlbGVhc2U7IHRoZW4KIGVjaG8gJ+S7hemAgueUqOS6jiBVYnVudHUgMjQuMDTvvIzlhbbku5bniYjmnKzmnKrlvIDmlL7jgIInOyBleGl0IDEKZmkKY2FzZSAiJCh1bmFtZSAtbSkiIGluCiB4ODZfNjQpIGFyY2g9eDY0OyBhcHBoYXNoPTNiYTkxMTRiN2ZiYWFmYWY1NDhmNzJjNWQxYmM4NmI3ZGM4MTA5OGE4NTM2MTc4NDM1OWMyYzExOTk2MjViZmMgOzsKIGFhcmNoNjQpIGFyY2g9YXJtNjQ7IGFwcGhhc2g9Y2Y1YzhkOWUxYjJkNmFlZDNmZGJkZmM5OTFhMTE5YTI4ZmIzYWI4OTIwMGIyMWRjMDczNTNmYjgwMTFmZTA2YSA7OwogKikgZWNobyAn6Iqv54mH5LiN5Yy56YWN44CCJzsgZXhpdCAxIDs7CmVzYWMKZGlyPSIkUFdEL0NoaW5lc2UvQW50aWdyYXZpdHktJGFyY2giCmlmICEgZWNobyAiJGFwcGhhc2ggICRkaXIvYW50aWdyYXZpdHkiIHwgc2hhMjU2c3VtIC1jIC0gPi9kZXYvbnVsbCB8fAogICAhIGVjaG8gIjJjOWY1ZTNiNjA1MGU2MTk4MDcwYjdlYmU1NGQ0MzJlZDA5M2Q4ODM4Y2Q1Yjc4YTQ3NjFkZDBlNjQ4OGNlMmEgICRkaXIvcmVzb3VyY2VzL2FwcC5hc2FyIiB8IHNoYTI1NnN1bSAtYyAtID4vZGV2L251bGw7dGhlbgogZWNobyAn5pyq5Yy56YWN5Lit5paH5Ymv5pys77yM6K+35qOA5p+l5piv5ZCm5a6J6KOF5oiW5bey6L+Y5Y6f44CCJzsgZXhpdCAxCmZpCmV4ZWMgcHl0aG9uMyAtSSBsYW5nLnB5IHN0YXJ0Cg==' | base64 -d > Start.sh
+          echo '5LqR5qCIIEFQSSDCtyBBbnRpZ3Jhdml0eSDmoYzpnaLniYjnroDkvZPkuK3mlocgMi40MS4yIMK3IFVidW50dSAyNC4wNCB4NjQgLyBBUk02NArku4XpgILnlKjkuo7luKbmoYzpnaLnjq/looPnmoQgVWJ1bnR1IDI0LjA044CC6ZyA6KaBIEJhc2jjgIFQeXRob24gMyDlkowgR05VIHRhcuOAguS4jeimgeS9v+eUqCBzdWRv77yM5LiN6KaB5pu05pS557O757uf5rKZ55uS6K6+572u44CCCjEuIOWwhuS4i+i9vemhteS4iuaWueWvueW6lOiKr+eJh+eahOWumOaWuSBBbnRpZ3Jhdml0eS50YXIuZ3og5Y6f5qC35pS+5Yiw5pys5YyF6Kej5Y6L5ZCO55qEIEluc3RhbGwuc2gg5peB6L6544CCCjIuIOS/neWtmOW3peS9nO+8jOmAgOWHuuW6lOeUqOOAguWcqOino+WOi+ebruW9leaJk+W8gOe7iOerr++8jOi/kOihjCBiYXNoIEluc3RhbGwuc2jvvIzliJvlu7rni6znq4vkuK3mloflupTnlKjlia/mnKzjgIIKMy4g5L2/55SoIGJhc2ggU3RhcnQuc2gg5omT5byA5Ymv5pys44CC6K+35Yu/5ZCM5pe26L+Q6KGM5YW25LuW54mI5pys44CC56iL5bqP5LuN5Lya5L2/55So5ZCM5LiA55So5oi355qE5bqU55So6K6+572u44CCCjQuIOi/mOWOn+WJjeWFs+mXreeoi+W6j++8jOi/kOihjCBiYXNoIFJlc3RvcmUuc2gg5bm26L6T5YWlIFnjgILov5jljp/lkI7lj6/ku6XmjInljp/mnInmlrnlvI/lkK/liqjlrpjmlrnlupTnlKjjgIIK5L2/55So5YWo5paw55uu5b2V77yM6aKE55WZIDIgR0Ig56m66Ze044CC5Y6f5LiL6L295YyF5LiN5Lya6KKr5L+u5pS544CC6Ieq5Yqo5aSH5Lu95Ymv5pys55qE6LWE5rqQ5LiO5rKZ55uS5paH5Lu277yM6L+Y5Y6f5pe25Lya5ZCM5pe25oGi5aSN5Lik6aG544CCCuS7hemAgueUqOS6juW3suWuieijheW+rui9r+WumOaWuSBWUyBDb2RlIDEuMTUxLjAg5a+55bqU5p625p6E55qEIERFQiDniYjkuJTmspnnm5Lmlofku7bljLnphY3nmoTnlLXohJHjgIJTbmFwIOeJiOS4jemAgueUqOOAggrmnKzljIXku4XlnKjop6Pljovlia/mnKzlhoXpk77mjqXns7vnu5/lt7LmnInnmoQgL3Vzci9zaGFyZS9jb2RlL2Nocm9tZS1zYW5kYm9477yM5LiN5a6J6KOF5L6d6LWW77yM5LiN5pu05pS55p2D6ZmQ5oiW57O757uf5paH5Lu244CCCue8uuWwkeS+nei1luOAgeWNh+e6p+WQjuS4jeWFvOWuueaIluezu+e7n+aLpuaIquaXtuivt+WBnOatou+8jOWPr+i/kOihjOi/mOWOn+iEmuacrOOAguaXoOmcgOWNuOi9veOAgemZjee6p+aIluabtOaUueS/neaKpOiuvue9ruOAggrku4Xpkojlr7nmoYzpnaLnq6/kuLvopoHnlYzpnaLjgIHoj5zljZXlj4rpg6jliIblr7nor53moYbjgILmj5Lku7bjgIHnmbvlvZXpobXlkozlnKjnur/lhoXlrrnlj6/og73kv53nlZnoi7HmlofjgIIK5pys5YyF5Li656ys5LiJ5pa556a757q/5rGJ5YyW5bel5YW344CC6K+N5bqT5ZKM55WM6Z2i57+76K+R6YC76L6R5Z+65LqOIGFudGlncmF2aXR5LWNoaW5lc2UgdjMuMy43NO+8jOmZhCBNSVQg6K645Y+v44CCCmh0dHBzOi8vZ2l0aHViLmNvbS95aWhlbmc4MDIzL2FudGlncmF2aXR5LWNoaW5lc2UvcmVsZWFzZXMvdGFnL3YzLjMuNzQK' | base64 -d > README.txt
+          echo 'NWRhZTg1MDZmYWExZGVkOGYxNWRlMDZlODYzZjY1NDIzZDY3ZTBhOTlmNDMyMDNlNjM2MDUzYWMyMzEwMGZhNiAgbGFuZy5weQozZDcxMzIwMzUwODNmZTY2MGM1ZTE5NDViNjdlZjYzMTI5OTVjNTEwNjRkNWRlMzg5Yjc2MTc4YzE1MzRlMmNlICBsb2NhbGUuYmluCjI1MzUyMzQ5M2JkYmY0YzQ0ZDMyOWRkNTBiYTQ2NGRjZjI5MDkyNzg2Y2Q2ZWJmNzQxZmUwZGJkZmIzY2I5NGYgIExJQ0VOU0UudHh0CmVlYjE3YmM2NTAxYTU0ZjllY2ZiOGMyNzVjNDkwNWE4NTBhYjEyMmZjMWM2NTI2YTg4Mzc1ZmNiZDk0NGQ4MzYgIEluc3RhbGwuc2gKMjcwMTE2YTE1ODFhYjYwNDVjNmUxNjRkM2UzZjY1ZjAwYWIxOTIxYTVjMDU4MDlmYzBlOTBiMGUxMGEwZDgzYiAgUmVzdG9yZS5zaAowNGZhNjRmODZmYWU1MDdmMTdlNmUwYTJmNTY5ZWIzN2M2NTBjYmFjMzA3ZTAxNjk2ZjY4ZWY0N2E3MGYyYjRjICBTdGFydC5zaAo2NGVkMGVmODIzYTdiZGE5MGUxYzI2NDBhNDAxNWE1NDNmZTEyNTQ1NThmY2YzYWFlNGFhZDdlZDUzZDg4ODMyICBSRUFETUUudHh0Cg==' | base64 -d > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          if test ! -f /usr/share/code/chrome-sandbox;then
+            if bash Install.sh;then exit 1;fi
+            test ! -e Chinese
+            echo PASS missing dependency guard
+          fi
+      - name: Check installed Chromium runtimes in this disposable Ubuntu image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = "github-hosted"
+          if test -L /opt/google/chrome/chrome-sandbox; then
+            readlink -f /opt/google/chrome/chrome-sandbox
+            stat -Lc '%u %a %n' /opt/google/chrome/chrome-sandbox
+          fi
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 'https://packages.microsoft.com/repos/code/${{ matrix.deb }}' -o code.deb
+          echo '${{ matrix.codeSha }}  code.deb' | sha256sum -c -
+          dpkg-deb -c code.deb | grep '/chrome-sandbox$'
+          echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./code.deb
+          stat -Lc '%u %a %n' /usr/share/code/chrome-sandbox
+      - name: Check both architectures, sandbox status and full restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DIR="$PWD/Chinese/Antigravity-${{ matrix.arch }}"
+          sha256sum /usr/share/code/chrome-sandbox > helper.hash
+          cat helper.hash
+          sha256sum client/chrome-sandbox
+          stat -c '%n %u %g %a' / /usr /usr/share /usr/share/code /usr/share/code/chrome-sandbox
+          env -i PATH=/usr/bin:/bin LC_ALL=C dpkg-query -S /usr/share/code/chrome-sandbox
+          # This hosted VM ships a world-writable /usr/share. Test rejection, then
+          # harden this throwaway fixture to the normal Ubuntu permissions.
+          test "$RUNNER_ENVIRONMENT" = "github-hosted"
+          if test "$(stat -c '%u:%g:%a' /usr/share)" = 0:0:777;then
+            if bash Install.sh;then exit 1;fi
+            test ! -e Chinese
+            echo PASS writable ancestor guard
+            sudo chmod go-w /usr/share
+          fi
+          bash Install.sh
+          if bash Install.sh;then exit 1;fi
+          cmp "$DIR/resources/app.asar" ag-zh.asar
+          cmp "$DIR/chrome-sandbox.original" client/chrome-sandbox
+          xvfb-run -a bash -eu <<'BASH'
+          bash Start.sh > "$RUNNER_TEMP/check.log" 2>&1 &
+          pid=$!
+          sleep 27
+          if ! kill -0 "$pid";then head -c 370 "$RUNNER_TEMP/check.log"; exit 1;fi
+          pgrep -f "^$DIR/resources/bin/language_server" > /dev/null
+          renderer="$(pgrep -f "^$DIR/antigravity --type=renderer" | head -n1)"
+          test -n "$renderer"
+          grep -E '^(NoNewPrivs|Seccomp|NSpid):' "/proc/$renderer/status"
+          grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$renderer/status"
+          grep -Eq '^NoNewPrivs:[[:space:]]+1$' "/proc/$renderer/status"
+          awk '/^NSpid:/{if(NF>2)ok=1}END{if(!ok)exit 1}' "/proc/$renderer/status"
+          kill -TERM "$pid"
+          wait "$pid" || true
+          echo PASS startup renderer sandbox language server
+          BASH
+          echo Y | bash Restore.sh
+          test ! -L "$DIR/chrome-sandbox"
+          cmp "$DIR/chrome-sandbox" client/chrome-sandbox
+          cmp "$DIR/resources/app.asar" client/resources/app.asar
+          cmp "$DIR/antigravity" client/antigravity
+          sha256sum -c helper.hash
+          if bash Start.sh;then exit 1;fi
+          echo PASS restoration
