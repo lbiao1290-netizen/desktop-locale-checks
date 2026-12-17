@@ -121,8 +121,8 @@ jobs:
            run(codesign,...check,'--deep',app)
            const cfg=plistJson(info(app))
            assert.equal(cfg.CFBundleShortVersionString,version)
-           assert.equal(cfg.CFBundleName,product)
-           assert.equal(cfg.CFBundleDisplayName,product)
+           assert.equal(cfg.CFBundleName,'Claude')
+           assert.equal(cfg.CFBundleDisplayName,'Claude')
            assert.deepEqual(cfg.ElectronAsarIntegrity,newMeta)
            for(const [n,p] of Object.entries(pins))assert.equal(digest(resources(app,n)),p.hash)
            seals(read(lib(app)),newMeta)
@@ -151,11 +151,6 @@ jobs:
             run('/usr/libexec/PlistBuddy','-c','Set :ElectronAsarIntegrity:Resources/'+n+':hash '+newHeader,info(app))
            }
            cfg.ElectronAsarIntegrity=newMeta
-           for(const field of ['CFBundleName','CFBundleDisplayName']){
-            assert.equal(cfg[field],'Claude')
-            run('/usr/bin/plutil','-replace',field,'-string',product,info(app))
-            cfg[field]=product
-           }
            assert.deepEqual(plistJson(info(app)),cfg)
            ordinary(lib(app))
            await updateManifest(lib(app),oldMeta,newMeta)
@@ -239,11 +234,20 @@ jobs:
            secure(dirname(current))
            const record=JSON.parse(read(join(dirname(current),'verified.json')))
            assert.deepEqual(verifyLocal(current,expected),record)
-           const data=join(root,'Gateway')
+           const data=join(root,'GatewayProfile')
            for(const dir of [data,data+'-3p']){
             const firstRun=!exists(dir)
             secure(dir)
-            if(firstRun)put(join(dir,'claude_desktop_config.json'),JSON.stringify({deploymentMode:'3p'}))
+            if(firstRun){
+             put(join(dir,'claude_desktop_config.json'),JSON.stringify({deploymentMode:'3p'}))
+             if(dir===data+'-3p'){
+              // Only create a local provider choice. Never read or copy credentials or preset a destination.
+              const lib=join(dir,'configLibrary'),id=randomUUID()
+              secure(lib)
+              put(join(lib,id+'.json'),JSON.stringify({inferenceProvider:'gateway'}))
+              put(join(lib,'_meta.json'),JSON.stringify({entries:[{id,name:'我的 API 网关'}],appliedId:id}))
+             }
+            }
             const file=join(dir,'config.json')
             if(!exists(file))put(file,JSON.stringify({locale:'fr-FR'}))
             else ordinary(file)
@@ -1733,8 +1737,15 @@ jobs:
           start="$kit/启动中文版.command"
           restore="$kit/一键还原.command"
           ./window
-          test -f "$root/Gateway/config.json"
-          test -d "$root/Gateway/Cache" || test -d "$root/Gateway-3p/Cache"
+          test -f "$root/GatewayProfile/config.json"
+          test -d "$root/GatewayProfile-3p/Cache"
+          python3 - "$root/GatewayProfile-3p/configLibrary" <<'CHECK_GATEWAY'
+          import json,pathlib,sys
+          lib=pathlib.Path(sys.argv[1])
+          meta=json.loads((lib/'_meta.json').read_text())
+          assert json.loads((lib/(meta['appliedId']+'.json')).read_text())=={'inferenceProvider':'gateway'}
+          print('PASS isolated gateway profile, no provider destination or credential')
+          CHECK_GATEWAY
 
 
       - name: Verify persistent start and exit
@@ -1761,7 +1772,7 @@ jobs:
           cp "$root/Chinese/verified.json" first.json
           backup="$root/.backup/Claude.app"
           test -e "$backup"
-          printf 'keep' > "$root/Gateway/qa-canary"
+          printf 'keep' > "$root/GatewayProfile/qa-canary"
           "$start"
           ./window
           cmp first.json "$root/Chinese/verified.json"
@@ -1792,7 +1803,7 @@ jobs:
           backup="$root/.backup/Claude.app"
           "$restore"
           test ! -e "$root/Chinese"
-          test -f "$root/Gateway/qa-canary"
+          test -f "$root/GatewayProfile/qa-canary"
           test ! -e "$root/.lock"
           for app in "$sourceApp" "$backup";do
            codesign --verify --strict --deep --all-architectures '-R=anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW" and identifier "com.anthropic.claudefordesktop"' "$app"
