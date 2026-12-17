@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-26]
+        os: [macos-26-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -1572,6 +1572,12 @@ jobs:
           ANajPyM14ytBb9sybomFSAb7/eMn+vf1E8HDTJccEUcwE0UZq9e43X/u3n73Rk6d+n8BuG9JNOGPAgA=
           LANG
           echo '8f400ff0a4a9a074c63d4c36fd4fadcf011e66f2ac5a9d3b2d8711cf9d6dba11  translations.json' | shasum -a 256 -c -
+
+      - name: Check the upstream Claude signature and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
           set -euo pipefail
           test ! -e /Applications/Claude.app
           mkdir -p "$HOME/Applications"
@@ -1590,13 +1596,36 @@ jobs:
           fi
           echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
           fetch(){
-           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 270 --retry 2 "$1" -o "$2"
+           curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-limit 10000 --speed-time 30 --max-time 120 --retry 1 "$1" -o "$2"
           }
           fetch https://downloads.claude.ai/releases/darwin/universal/19.28495.1/Claude-be6e82c95ab7bafdada597dc61e8c231289b62a4.zip official.zip
           echo '6239450fffb2a35dbaf8fb0980939da09f403fdaf211896263d9da17af4e0721  official.zip' | shasum -a 256 -c -
           mkdir vendor
           ditto -xk official.zip vendor
           ditto vendor/Claude.app "$sourceApp"
+
+
+      - name: Rebuild verified dictionaries and stage the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
+          sourceApp="$HOME/Applications/Claude.app"
+          root="$HOME/Library/Application Support/YunZhan-Claude-19.28495.1"
+
+          cpu="$(uname -m)"
+          if test "$cpu" = arm64; then
+           arch=arm64
+           sum=b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960
+          else
+           test "$cpu" = x86_64
+           arch=x64
+           sum=9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862
+          fi
+          echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
+          fetch(){
+           curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-limit 10000 --speed-time 30 --max-time 120 --retry 1 "$1" -o "$2"
+          }
           fetch "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-$arch.tar.xz" node.tar.xz
           echo "$sum  node.tar.xz" | shasum -a 256 -c -
           tar -xf node.tar.xz "node-v24.24.0-darwin-$arch/bin/node"
@@ -1614,11 +1643,104 @@ jobs:
           start="$kit/启动中文版.command"
           restore="$kit/一键还原.command"
           swiftc window.swift -o window
-          echo 'CHECK installation and startup'
+
+
+      - name: Verify originals, back up and localize the private copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
+          sourceApp="$HOME/Applications/Claude.app"
+          root="$HOME/Library/Application Support/YunZhan-Claude-19.28495.1"
+
+          cpu="$(uname -m)"
+          if test "$cpu" = arm64; then
+           arch=arm64
+           sum=b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960
+          else
+           test "$cpu" = x86_64
+           arch=x64
+           sum=9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862
+          fi
+          echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
+          kit="$PWD/test/kit"
+          start="$kit/启动中文版.command"
+          restore="$kit/一键还原.command"
           "$start"
+          if "$restore";then echo 'FAIL restore must refuse an active application';exit 2;fi
+          echo 'PASS active session protected'
+          python3 - "$sourceApp" "$root/Chinese/Claude.app" <<'CHECK_PRIVATE'
+          import pathlib,hashlib,sys
+          before,app=map(pathlib.Path,sys.argv[1:])
+          def files(src):
+           return {f.relative_to(src).as_posix():f for f in src.rglob('*') if f.is_file() and not f.is_symlink()}
+          a,b=files(before),files(app)
+          def changed(p):
+           if p.startswith('Contents/Frameworks/Claude Helper') and ' (Plugin)' not in p:
+            return '/Contents/MacOS/Claude Helper' in p or p.endswith('/_CodeSignature/CodeResources')
+           return p in ('Contents/MacOS/Claude','Contents/Info.plist','Contents/_CodeSignature/CodeResources',
+            'Contents/Resources/app.asar','Contents/Resources/ion-dist.asar',
+            'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework',
+            'Contents/Frameworks/Electron Framework.framework/Versions/A/_CodeSignature/CodeResources')
+          assert a.keys()==b.keys()
+          def sha(path):
+           h=hashlib.sha256()
+           with path.open('rb') as f:
+            for data in iter(lambda:f.read(1024*1024),b''):h.update(data)
+           return h.digest()
+          compared=[p for p in a if not changed(p)]
+          assert all(sha(a[p])==sha(b[p]) for p in compared)
+          print('PASS unchanged resources and all unrelated native files',len(compared))
+          CHECK_PRIVATE
+
+
+      - name: Check the main application window and exit normally
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
+          sourceApp="$HOME/Applications/Claude.app"
+          root="$HOME/Library/Application Support/YunZhan-Claude-19.28495.1"
+
+          cpu="$(uname -m)"
+          if test "$cpu" = arm64; then
+           arch=arm64
+           sum=b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960
+          else
+           test "$cpu" = x86_64
+           arch=x64
+           sum=9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862
+          fi
+          echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
+          kit="$PWD/test/kit"
+          start="$kit/启动中文版.command"
+          restore="$kit/一键还原.command"
           ./window
           test -f "$root/Profile/config.json"
           test -d "$root/Profile/Cache" || test -d "$root/Profile-3p/Cache"
+
+
+      - name: Verify persistent start and exit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
+          sourceApp="$HOME/Applications/Claude.app"
+          root="$HOME/Library/Application Support/YunZhan-Claude-19.28495.1"
+
+          cpu="$(uname -m)"
+          if test "$cpu" = arm64; then
+           arch=arm64
+           sum=b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960
+          else
+           test "$cpu" = x86_64
+           arch=x64
+           sum=9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862
+          fi
+          echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
+          kit="$PWD/test/kit"
+          start="$kit/启动中文版.command"
+          restore="$kit/一键还原.command"
           cp "$root/Chinese/verified.json" first.json
           backup="$root/.backup/Claude.app"
           test -e "$backup"
@@ -1627,6 +1749,30 @@ jobs:
           ./window
           cmp first.json "$root/Chinese/verified.json"
           echo 'PASS repeat launch without rebuilding'
+
+
+      - name: Recover a missing original and reject invalid inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/check"
+          sourceApp="$HOME/Applications/Claude.app"
+          root="$HOME/Library/Application Support/YunZhan-Claude-19.28495.1"
+
+          cpu="$(uname -m)"
+          if test "$cpu" = arm64; then
+           arch=arm64
+           sum=b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960
+          else
+           test "$cpu" = x86_64
+           arch=x64
+           sum=9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862
+          fi
+          echo "CHECK CPU $cpu macOS $(sw_vers -productVersion)"
+          kit="$PWD/test/kit"
+          start="$kit/启动中文版.command"
+          restore="$kit/一键还原.command"
+          backup="$root/.backup/Claude.app"
           "$restore"
           test ! -e "$root/Chinese"
           test -f "$root/Profile/qa-canary"
