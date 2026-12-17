@@ -61,7 +61,6 @@ jobs:
           import argparse
           import hashlib
           import json
-          import os
           from pathlib import Path
           import plistlib
           import re
@@ -174,8 +173,11 @@ jobs:
               print('PASS profile present, keychain groups',len(main['keychain-access-groups']),
                     'associated domains',len(main['com.apple.developer.associated-domains']),flush=True)
               print('CHECK publisher library policies',json.dumps([Path(p).name for p in exceptions]),flush=True)
-              require(len(exceptions)==3 and {Path(p).name for p in exceptions}==
-                      {'Claude Helper (Plugin)','artifact-app-installer','swift_addon.node'},'unexpected library policy')
+              # Only signed entitlements count. Binary strings can include unrelated XML templates.
+              require(exceptions==['Contents/Frameworks/Claude Helper (Plugin).app/Contents/MacOS/Claude Helper (Plugin)'],
+                      'unexpected library policy')
+              require(architectures==68 and len(main['keychain-access-groups'])==5 and
+                      len(main['com.apple.developer.associated-domains'])==1,'unknown release or provisioning drift')
               return {'version':VERSION,'components':len(items),'slices':architectures,
                       'profileDigest':digest(profile_path),'protectedKeys':len(main['keychain-access-groups']),
                       'policies':{p:{'sha256':hashlib.sha256(plistlib.dumps(v,sort_keys=True)).hexdigest(),
@@ -208,3 +210,10 @@ jobs:
           ditto -xk official.zip vendor
           python3 -u audit.py vendor/Claude.app | tee report.txt
           test -s report.txt
+          python3 - <<'VERIFY'
+          import json
+          with open('report.txt') as f:r=json.loads(f.readlines()[-1])
+          if r['components']!=35 or r['slices']!=68 or r['publish'] is not False:raise ValueError('reject report')
+          if sum(p['libraryException'] for p in r['policies'].values())!=1:raise ValueError('policy drift')
+          print('PASS original audit complete; no release authorization or private credentials')
+          VERIFY
