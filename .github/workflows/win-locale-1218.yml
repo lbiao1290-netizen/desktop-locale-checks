@@ -1,0 +1,368 @@
+name: Standalone Codex 1.3.3 native setup and restore
+on:
+  push:
+    branches: [qa/win-locale-1218]
+permissions: {}
+jobs:
+  windows:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Test native detection and language changes in disposable directories
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          $work=New-Item -ItemType Directory -Name 'lang-native'
+          Set-Location -LiteralPath $work.FullName
+          $arch=if($env:RUNNER_ARCH -eq 'ARM64'){'arm64'}elseif($env:RUNNER_ARCH -eq 'X64'){'x64'}else{throw 'unsupported'}
+          $want=if($arch -eq 'arm64'){'031652A537146A35E34E1ED015ED30C626CFD1AFB86211FB2ED8CE8BD4B265D4'}else{'F853968F4FCF54FE6CC72D693CA633FE8094DE921D8FEA47CFF51D6234B31CCE'}
+          function Extract-VerifiedEntry([string]$archive,[string]$field,[string]$dest){
+           $z=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $archive).Path)
+           try{[IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry($field),(Join-Path $work.FullName $dest))}finally{$z.Dispose()}
+          }
+          Invoke-WebRequest "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-$arch.msix" -OutFile client.msix -TimeoutSec 210
+          if((Get-FileHash -LiteralPath 'client.msix').Hash -ne $want){throw 'MSIX changed'}
+          Extract-VerifiedEntry 'client.msix' 'app/resources/app.asar' 'app.asar'
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/tomlyn/0.19.0/tomlyn.0.19.0.nupkg' -OutFile tomlyn.zip -TimeoutSec 90
+          Extract-VerifiedEntry 'tomlyn.zip' 'lib/netstandard2.0/Tomlyn.dll' 'Tomlyn.dll'
+          if((Get-FileHash -LiteralPath 'Tomlyn.dll').Hash -ne 'a7d2ea40533a5a912bc6a64ab8f1347e60fe92ea0ab456d423b64db2214c904b'){throw 'dependency changed'}
+          @'
+          using System;
+          using System.IO;
+          using System.Security.Cryptography;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          using System.Collections.Generic;
+          using Microsoft.Win32;
+          namespace YunZhan {
+          public static class Client {
+              const string Family="OpenAI.Codex_2p2nqsd0c76g0";
+              static readonly Dictionary<string,string> known=new Dictionary<string,string> {
+                  {"x64/26.1212.5555.0","3c17629d3a291dd014859ca59dab112688c67ef479586476f063a098e9084d1e"},
+                  {"arm64/26.1212.5555.0","6394d0a2dbcec637155ed7a4a37155d342ff5f642c6f9ac8ad8c8cb5db14b9b0"},
+                  {"x64/26.1212.4238.0","3037e1c0b361f13e5150af8fc0d64c103a85c821971f241eaa36a46a83ef8023"},
+                  {"arm64/26.1212.4238.0","7e5464eee21b549cad282300930ac2c464416f63ae16f08c3d83f669d708ea96"},
+                  {"x64/26.1209.5187.0","36acca2d6950ab55fdd3bc3ece373d034cc931fb5ec219c0e454a41a9d9a1c27"},
+                  {"x64/26.1212.2500.0","1624e6648e2c1101286bb260797bcf1c6f7253da3313234d5b221474b0e01608"},
+                  {"arm64/26.1212.2500.0","53a549596dd6f5a0bfbb6a3bcd1e8591d9101f63c1c8ef8e6840d0d7f1d153bc"}
+              };
+              [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+              static extern int GetPackagesByPackageFamily(string family,ref uint count,[Out] IntPtr[] names,ref uint length,IntPtr buffer);
+              [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+              static extern int GetPackagePathByFullName(string name,ref uint length,StringBuilder path);
+              [DllImport("kernel32.dll")] static extern void GetNativeSystemInfo(IntPtr buf);
+              [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+              [DllImport("kernel32.dll",ExactSpelling=true)] static extern bool IsWow64Process2(IntPtr proc,out ushort process,out ushort native);
+              public static string Architecture(ushort machine){
+                  return machine==0x8664?"x64":machine==0xaa64?"arm64":null;
+              }
+              public static string Native(){
+                  try{
+                      ushort process,native;
+                      return IsWow64Process2(GetCurrentProcess(),out process,out native)?Architecture(native):null;
+                  }catch(EntryPointNotFoundException){
+                      var ptr=Marshal.AllocHGlobal(128);
+                      try{GetNativeSystemInfo(ptr);return Marshal.ReadInt16(ptr)==9?"x64":null;}finally{Marshal.FreeHGlobal(ptr);}
+                  }
+              }
+              static string Name(string cpu){
+                  uint n=0,z=0;
+                  if(GetPackagesByPackageFamily(Family,ref n,null,ref z,IntPtr.Zero)!=122||n==0||n>50||z>65536)return null;
+                  var names=new IntPtr[n];
+                  var data=Marshal.AllocHGlobal(checked((int)z*2));
+                  try{
+                      if(GetPackagesByPackageFamily(Family,ref n,names,ref z,data)!=0)return null;
+                      string selected=null;
+                      foreach(var p in names){
+                          var s=Marshal.PtrToStringUni(p);
+                          if(s==null||!s.StartsWith("OpenAI.Codex_",StringComparison.Ordinal)||!s.EndsWith("_"+cpu+"__2p2nqsd0c76g0",StringComparison.Ordinal))continue;
+                          if(selected!=null)return null;
+                          selected=s;
+                      }
+                      return selected;
+                  }finally{Marshal.FreeHGlobal(data);}
+              }
+              public static bool Match(string cpu,string version,string path) {
+                  if(cpu!="x64"&&cpu!="arm64")return false;
+                  string hash;
+                  if(!known.TryGetValue(cpu+"/"+version,out hash))return false;
+                  FileInfo file=new FileInfo(path);
+                  if(!file.Exists||file.Length>50000000 ||(file.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+                  using(var f=File.OpenRead(path))using(var sha=SHA256.Create())
+                      return BitConverter.ToString(sha.ComputeHash(f)).Replace("-","").ToLowerInvariant()==hash;
+              }
+              public static string Detect(out string version) {
+                  version="";
+                  try {
+                      var cpu=Native();
+                      if(cpu==null)return "无法确认 Windows 系统架构，已停止。";
+                      var name=Name(cpu);
+                      if(name==null)return "未识别到匹配的 Codex "+cpu+" 安装，请先安装官网 MSIX 版。";
+                      version=name.Split('_')[1];
+                      uint length=0;
+                      if(GetPackagePathByFullName(name,ref length,null)!=122||length>32768||length==0)return "无法确认客户端安装目录。";
+                      var path=new StringBuilder((int)length);
+                      if(GetPackagePathByFullName(name,ref length,path)!=0)return "无法读取客户端安装目录。";
+                      if(!Match(cpu,version,Path.Combine(path.ToString(),"app","resources","app.asar")))
+                          return "客户端 "+version+" 未通过版本核对，已暂停启用。";
+                      return null;
+                  }catch{return "无法核对客户端版本，已暂停启用。";}
+              }
+          }
+          }
+          '@ | Set-Content -LiteralPath Client.cs -Encoding utf8
+          @'
+          using System;
+          using System.IO;
+          using System.Text;
+          using System.Text.RegularExpressions;
+          using System.Security.Cryptography;
+          using System.Web.Script.Serialization;
+          using System.Runtime.InteropServices;
+          using Microsoft.Win32.SafeHandles;
+          using System.Collections;
+          using System.Collections.Generic;
+          using Tomlyn;
+          using Tomlyn.Model;
+          
+          namespace YunZhan {
+          public class Stop : Exception { public Stop(string msg):base(msg){} }
+          public class Record {
+              public int v {get;set;}
+              public string previous {get;set;}
+              public bool created {get;set;}
+              public int at {get;set;}
+              public int length {get;set;}
+              public string before {get;set;}
+              public string after {get;set;}
+          }
+          public class Snapshot {
+              public string locale, config, record;
+              public bool IsChinese {get{return locale=="zh-CN";}}
+          }
+          public sealed class Locale {
+              public readonly string Folder, Config, State;
+              const string Key="localeOverride", Zh="zh-CN";
+              static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+              static readonly JavaScriptSerializer Serializer=new JavaScriptSerializer {MaxJsonLength=2048, RecursionLimit=3};
+              static readonly Regex Valid=new Regex(@"\A[a-zA-Z0-9_-]{0,48}\z");
+              static readonly Regex Keys=new Regex(@"^[ \t]*(?:desktop[ \t]*\.[ \t]*)?(?:localeOverride|""localeOverride""|'localeOverride')[ \t]*=[ \t]*([""'])([a-zA-Z0-9_-]*)\1[ \t]*(?:#[^\r\n]*)?(?=\r?$)",RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+              static readonly Regex Headers=new Regex(@"^[ \t]*\[[ \t]*(?:desktop|""desktop""|'desktop')[ \t]*\][ \t]*(?:#[^\r\n]*)?(?=\r?$)",RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+              static void Require(bool ok,string message){if(!ok)throw new Stop(message);}
+              public Locale(string home) {
+                  Require(home!=null && Regex.IsMatch(home,@"^[A-Za-z]:[\\/]") && home.IndexOf(':',2)<0,"只支持本机上的配置目录。");
+                  Folder=Path.GetFullPath(home);
+                  Require(new DriveInfo(Path.GetPathRoot(Folder)).DriveType==DriveType.Fixed,"请使用本机固定磁盘上的配置目录。");
+                  Config=Path.Combine(Folder,"config.toml"); State=Path.Combine(Folder,".yunzhan-zh-CN-v1.json");
+              }
+              void CheckFolder() {
+                  for(var d=new DirectoryInfo(Folder);d!=null;d=d.Parent) {
+                      Require(d.Exists,"未找到配置目录，请先打开一次客户端，再完全退出。");
+                      Require((d.Attributes&FileAttributes.ReparsePoint)==0,"配置目录含有链接，请改用普通目录。");
+                  }
+              }
+              [StructLayout(LayoutKind.Sequential)]
+              struct Info {public uint attr,c1,c2,a1,a2,w1,w2,vol,hi,lo,links,i1,i2;}
+              [DllImport("kernel32.dll",SetLastError=true)]
+              static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info data);
+              static string Read(string name,int limit) {
+                  FileAttributes attr;
+                  try{attr=File.GetAttributes(name);}catch(FileNotFoundException){return null;}
+                  Require((attr&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Device))==0,"发现非常规配置文件，已停止。");
+                  using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                      Info data;
+                      Require(GetFileInformationByHandle(f.SafeFileHandle,out data)&&data.links==1 && f.Length<=limit,"文件过大或存在多个链接，已停止。");
+                      using(var r=new BinaryReader(f)) {
+                          var bytes=r.ReadBytes((int)f.Length);
+                          Require(bytes.Length==f.Length,"文件正在被修改，请稍后重试。");
+                          try{return Utf8.GetString(bytes);}catch(DecoderFallbackException){throw new Stop("配置需要采用 UTF-8 格式。");}
+                      }
+                  }
+              }
+              static string Hash(string text){
+                  using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(Utf8.GetBytes(text))).Replace("-","").ToLowerInvariant();
+              }
+              static TomlTable Parse(string s){
+                  try{
+                      var model=Toml.ToModel(s.StartsWith("\ufeff",StringComparison.Ordinal)?s.Substring(1):s);
+                      object value;
+                      if(model.TryGetValue("desktop",out value) && !(value is TomlTable))throw new FormatException();
+                      return model;
+                  }catch(Exception){throw new Stop("无法解析 TOML 配置。请检查格式后重试。");}
+              }
+              static string Get(TomlTable doc){
+                  object desktop,value;
+                  if(!doc.TryGetValue("desktop",out desktop)||!((TomlTable)desktop).TryGetValue(Key,out value))return null;
+                  var lang=value as string;
+                  Require(lang!=null&&Valid.IsMatch(lang),"原语言字段格式异常，已停止。");
+                  return lang;
+              }
+              // Accept a change only after independently parsing its result and comparing every table and array.
+              static bool Same(object a,object b){
+                  if(Object.ReferenceEquals(a,b))return true;
+                  if(a==null||b==null||a.GetType()!=b.GetType())return false;
+                  if(a is TomlTable){
+                      var left=(TomlTable)a;var right=(TomlTable)b;
+                      if(left.Count!=right.Count)return false;
+                      foreach(var pair in left)if(!right.ContainsKey(pair.Key)||!Same(pair.Value,right[pair.Key]))return false;
+                      return true;
+                  }
+                  if(a is IEnumerable && !(a is string)){
+                      var second=((IEnumerable)b).GetEnumerator();
+                      foreach(var v in (IEnumerable)a)if(!second.MoveNext()||!Same(v,second.Current))return false;
+                      return !second.MoveNext();
+                  }
+                  return a.Equals(b);
+              }
+              sealed class Edit {
+                  public int Start,Count; public string Value;
+                  public Edit(int pos,int count,string value){Start=pos;Count=count;Value=value;}
+                  public string Apply(string src){return src.Remove(Start,Count).Insert(Start,Value);}
+              }
+              static IEnumerable<Edit> Options(string raw,string from,string to){
+                  int bom=raw.StartsWith("\ufeff",StringComparison.Ordinal)?1:0;
+                  var s=raw.Substring(bom);
+                  var nl=s.Contains("\r\n")?"\r\n":"\n";
+                  if(from!=null){
+                      foreach(Match m in Keys.Matches(s)){
+                          if(m.Groups[2].Value!=from)continue;
+                          if(to!=null)yield return new Edit(bom+m.Groups[2].Index,from.Length,to);
+                          else {
+                              int end=m.Index+m.Length;
+                              if(end<s.Length&&s[end]=='\r')end++;
+                              if(end<s.Length&&s[end]=='\n')end++;
+                              yield return new Edit(bom+m.Index,end-m.Index,"");
+                          }
+                      }
+                  }else {
+                      string line=Key+" = \""+to+"\"";
+                      foreach(Match m in Headers.Matches(s))yield return new Edit(bom+m.Index+m.Length,0,nl+line);
+                      yield return new Edit(raw.Length,0,(s.Length==0||s.EndsWith("\n")?"":nl)+"[desktop]"+nl+line+nl);
+                      yield return new Edit(bom,0,"desktop."+line+nl);
+                  }
+              }
+              static Edit Plan(string s,string to){
+                  var doc=Parse(s);var from=Get(doc);
+                  if(!doc.ContainsKey("desktop"))doc["desktop"]=new TomlTable();
+                  var section=(TomlTable)doc["desktop"];
+                  if(to==null)section.Remove(Key);else section[Key]=to;
+                  int trials=0;
+                  foreach(var e in Options(s,from,to)){
+                      if(++trials>24)break;
+                      try{ if(Same(doc,Parse(e.Apply(s))))return e; }catch(Stop){}
+                  }
+                  throw new Stop("这份配置的写法还不支持，已保留原文件。");
+              }
+              public Snapshot Inspect(){
+                  CheckFolder();
+                  var data=Read(Config,4194304);
+                  return new Snapshot{config=data,record=Read(State,2048),locale=Get(Parse(data??""))};
+              }
+              static void SaveNew(string path,string text) {
+                  using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                      var bytes=Utf8.GetBytes(text);f.Write(bytes,0,bytes.Length);f.Flush(true);
+                  }
+              }
+              void Commit(string before,string after,string record){
+                  var temp=Path.Combine(Folder,".yz-"+Guid.NewGuid().ToString("N")+".tmp");
+                  bool written=false;
+                  try {
+                      if(after!=null){
+                          Require(Utf8.GetByteCount(after)<=4194304,"修改后配置太大，已停止。");
+                          SaveNew(temp,after); written=true;
+                          Require(Read(temp,4194304)==after,"临时文件校验失败。");
+                      }
+                      CheckFolder();
+                      Require(Read(Config,4194304)==before && Read(State,2048)==record,"其他程序已更新配置，请关闭窗口后重试。");
+                      if(after==null)File.Delete(Config);
+                      else if(before==null)File.Move(temp,Config);
+                      else File.Replace(temp,Config,null);
+                      written=false;
+                  } finally {if(written)File.Delete(temp);}
+              }
+              public string Apply(bool restore,Snapshot seen) {
+                  var now=Inspect();
+                  Require(seen!=null && now.config==seen.config && now.record==seen.record,"配置已更新，请重新打开本工具。");
+                  string text=now.config??"";
+                  if(!restore){
+                      if(now.IsChinese)return "已选择简体中文，无需再次启用。";
+                      Require(now.record==null,"发现已有还原记录，请先还原或检查语言设置。");
+                      var edit=Plan(text,Zh);var next=edit.Apply(text);
+                      var data=Serializer.Serialize(new Record{v=1,previous=now.locale,created=now.config==null,at=edit.Start,length=edit.Value.Length,before=Hash(text),after=Hash(next)});
+                      SaveNew(State,data);
+                      try {Commit(now.config,next,data);}
+                      catch {if(Read(State,2048)==data && Read(Config,4194304)==now.config)File.Delete(State);throw;}
+                      return "已启用简体中文，重新打开客户端即可生效。";
+                  }
+                  if(now.record==null)return "没有需要还原的设置。";
+                  Record record;
+                  try{record=Serializer.Deserialize<Record>(now.record);}catch{throw new Stop("还原记录损坏，已停止。");}
+                  Require(record!=null&&record.v==1&&(record.previous==null||Valid.IsMatch(record.previous))&&record.previous!=Zh&&
+                      Regex.IsMatch(record.before??"",@"\A[a-f0-9]{64}\z")&&Regex.IsMatch(record.after??"",@"\A[a-f0-9]{64}\z")&&
+                      (!record.created||record.before==Hash("")),"无法确认还原记录，已停止。");
+                  if(now.IsChinese){
+                      string original;
+                      if(Hash(text)==record.after){
+                          Require(record.at>=0&&record.length>0&&record.length<=text.Length&&record.at<=text.Length-record.length,"还原位置无效。");
+                          original=text.Remove(record.at,record.length).Insert(record.at,record.previous??"");
+                          Require(Hash(original)==record.before && Get(Parse(original))==record.previous && Plan(original,Zh).Apply(original)==text,"还原记录与配置不符，已停止。");
+                      }else original=Plan(text,record.previous).Apply(text);
+                      Commit(now.config,record.created&&original==""?null:original,now.record);
+                  }else Require(now.locale==record.previous,"你已经手动更改了语言，当前选择将保留。");
+                  if(Read(State,2048)==now.record)File.Delete(State);
+                  return "原语言设置已恢复，请重新打开客户端。";
+              }
+          }
+          }
+          '@ | Set-Content -LiteralPath Locale.cs -Encoding utf8
+          @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Text;
+          using YunZhan;
+          class Acceptance {
+           static void Check(bool value){if(!value)throw new Exception("Validation failed");}
+           static void Main(string[] args){
+            string cpu=Client.Native();
+            Check(args.Length==1&&cpu==args[0]);
+            string f="app.asar";
+            Check(Client.Match(cpu,"26.1212.5555.0",f));
+            Check(!Client.Match(cpu=="arm64"?"x64":"arm64","26.1212.5555.0",f));
+            Check(!Client.Match(cpu,"26.1212.5556.0",f));
+            Console.WriteLine("PASS "+cpu+" native detection, vendor resources, crossed CPU and wrong version");
+            int count=0;
+            foreach(string sample in new[]{null,"[desktop]\r\nlocaleOverride = \"ja-JP\"\r\n# keep\r\n","model=\"sample\"\n[desktop]\nflag=true\n"}){
+             string dir=Path.GetFullPath("sample"+(++count));
+             Check(!Directory.Exists(dir));
+             Directory.CreateDirectory(dir);
+             var api=new Locale(dir);
+             byte[] before=sample==null?null:Encoding.UTF8.GetBytes(sample);
+             if(before!=null)File.WriteAllBytes(api.Config,before);
+             api.Apply(false,api.Inspect());Check(api.Inspect().IsChinese);
+             api.Apply(false,api.Inspect());Check(api.Inspect().IsChinese);
+             api.Apply(true,api.Inspect());
+             Check(!File.Exists(api.State));
+             Check(before==null?!File.Exists(api.Config):before.SequenceEqual(File.ReadAllBytes(api.Config)));
+            }
+            Console.WriteLine("PASS "+cpu+" Chinese setting, repeat, restore, exact old bytes and no residual record");
+            string stale=Path.GetFullPath("stale");Directory.CreateDirectory(stale);
+            var item=new Locale(stale);var seen=item.Inspect();
+            File.WriteAllText(item.Config,"# external edit");
+            bool stopped=false;try{item.Apply(false,seen);}catch(Stop){stopped=true;}
+            Check(stopped&&File.ReadAllText(item.Config)=="# external edit"&&!File.Exists(item.State));
+            Console.WriteLine("PASS "+cpu+" concurrent edit protection");
+           }
+          }
+          '@ | Set-Content -LiteralPath Acceptance.cs -Encoding utf8
+          $fx=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+          & "$fx\csc.exe" /nologo /optimize+ /target:exe /platform:anycpu /codepage:65001 /out:Test.exe "/r:$fx\netstandard.dll" /r:System.Web.Extensions.dll /r:Tomlyn.dll Client.cs Locale.cs Acceptance.cs
+          if($LASTEXITCODE){throw 'build failure'}
+          & .\Test.exe $arch
+          if($LASTEXITCODE){throw 'test failure'}
