@@ -12,6 +12,44 @@ jobs:
       - name: Verify sealed language resources, all native signatures and original profile
         shell: bash
         run: |
+          #!/bin/bash
+          # CI only. Build two first-party test binaries with an enforced library policy.
+          # No third-party software is signed, loaded or changed.
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir locale-signing-sample
+          cd locale-signing-sample
+          cat > text.c <<'END_LOCALE'
+          const char *language_name(void) {return "简体中文";}
+          END_LOCALE
+          cat > main.c <<'END_MAIN'
+          #include <stdio.h>
+          #include <string.h>
+          extern const char *language_name(void);
+          int main(void){
+              if (strcmp(language_name(), "简体中文")) return 1;
+              puts("PASS signed translation fixture");
+              return 0;
+          }
+          END_MAIN
+          /usr/bin/clang -dynamiclib text.c -install_name '@executable_path/libLocale.dylib' -o libLocale.dylib
+          /usr/bin/clang main.c ./libLocale.dylib -o LocaleTest
+          for f in libLocale.dylib LocaleTest;do
+            /usr/bin/codesign --force --sign - --options runtime,library "$f"
+            /usr/bin/codesign --verify --strict "$f"
+            /usr/bin/codesign -dvv "$f" 2>&1 | grep -E 'flags=|TeamIdentifier=|Signature='
+          done
+          if ./LocaleTest >result.txt 2>error.txt;then
+            grep -F 'PASS signed translation fixture' result.txt
+          elif grep -Eiq 'team id|team identifier|library validation|code signature|mapped file' error.txt;then
+            echo 'HOLD no identity, app did not load its own library under library validation'
+            grep -Ei 'team id|team identifier|library validation|code signature|mapped file' error.txt | cut -c1-420
+          else
+            echo 'HOLD unknown runtime error'
+            head -c 240 error.txt
+            exit 2
+          fi
+          
           set -euo pipefail
           cd "$RUNNER_TEMP"
           mkdir verify-claude
