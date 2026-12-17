@@ -1,0 +1,1350 @@
+name: Native language checks for macOS 26
+on:
+  push:
+    branches: [qa/mac-locale-1218]
+permissions: {}
+jobs:
+  mac:
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Verify signed Codex and test the language setting with a disposable profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) dmg=ChatGPT-latest-x64.dmg; sha=d3ac170347b1a3911637dd14b54b01c62971b0ff16614af8387c67e6f4baf196 ;;
+            arm64) dmg=Codex.dmg; sha=c506f467fe0a4b02a479dbc160d7e643faf4908a7270e23365e3b05a80e95711 ;;
+            *) exit 2 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 240 --retry 2 "https://persistent.oaistatic.com/codex-app-prod/$dmg" -o codex.dmg
+          echo "$sha  codex.dmg" | shasum -a 256 -c -
+          mkdir mount-codex
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount-codex" codex.dmg
+          trap 'hdiutil detach "$PWD/mount-codex"' EXIT
+          mkdir -p "$HOME/Applications"
+          test ! -e "$HOME/Applications/ChatGPT.app"
+          ditto mount-codex/ChatGPT.app "$HOME/Applications/ChatGPT.app"
+          export CODEX_HOME="$(mktemp -d "$HOME/yz-ci-XXXXXXXX")"
+          cat > check.js <<'END_SOURCE_1218'
+          const parse=(function(){ var exports={};
+          /*!
+          * Copyright (c) Squirrel Chat et al., All rights reserved.
+          * SPDX-License-Identifier: BSD-3-Clause
+          *
+          * Redistribution and use in source and binary forms, with or without
+          * modification, are permitted provided that the following conditions are met:
+          *
+          * 1. Redistributions of source code must retain the above copyright notice, this
+          *    list of conditions and the following disclaimer.
+          * 2. Redistributions in binary form must reproduce the above copyright notice,
+          *    this list of conditions and the following disclaimer in the
+          *    documentation and/or other materials provided with the distribution.
+          * 3. Neither the name of the copyright holder nor the names of its contributors
+          *    may be used to endorse or promote products derived from this software without
+          *    specific prior written permission.
+          *
+          * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+          * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+          * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+          * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+          * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+          * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+          * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+          * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+          * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+          * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+          */
+          "use strict";
+          Object.defineProperties(exports, {
+          	__esModule: { value: true },
+          	[Symbol.toStringTag]: { value: "Module" }
+          });
+          //#region src/error.ts
+          function getLineColFromPtr(string, ptr) {
+          	let lines = string.slice(0, ptr).split(/\r?\n/);
+          	return [lines.length, lines.pop().length + 1];
+          }
+          function makeCodeBlock(string, line, column) {
+          	let lines = string.split(/\r?\n/);
+          	let codeblock = "";
+          	let numberLen = (Math.log10(line + 1) | 0) + 1;
+          	for (let i = line - 1; i <= line + 1; i++) {
+          		let l = lines[i - 1];
+          		if (!l) continue;
+          		codeblock += i.toString().padEnd(numberLen, " ");
+          		codeblock += ":  ";
+          		codeblock += l;
+          		codeblock += "\n";
+          		if (i === line) {
+          			codeblock += " ".repeat(numberLen + column + 2);
+          			codeblock += "^\n";
+          		}
+          	}
+          	return codeblock;
+          }
+          var TomlError = class TomlError extends Error {
+          	line;
+          	column;
+          	codeblock;
+          	constructor(message, options) {
+          		const [line, column] = getLineColFromPtr(options.toml, options.ptr);
+          		const codeblock = makeCodeBlock(options.toml, line, column);
+          		super(`Invalid TOML document: ${message}\n\n${codeblock}`, options);
+          		this.line = line;
+          		this.column = column;
+          		this.codeblock = codeblock;
+          	}
+          	/** @internal */
+          	static x(message, ctx, ptr) {
+          		throw new TomlError(message, {
+          			toml: ctx.s,
+          			ptr: ptr ?? ctx.p
+          		});
+          	}
+          };
+          //#endregion
+          //#region src/primitive.ts
+          /** @internal */
+          function parseString(ctx) {
+          	let startPtr = ctx.p;
+          	let c = ctx.s.charCodeAt(ctx.p++);
+          	let first = c;
+          	let isLiteral = c === 39;
+          	let isMultiline = c === ctx.s.charCodeAt(ctx.p) && c === ctx.s.charCodeAt(ctx.p + 1);
+          	if (isMultiline) {
+          		if ((c = ctx.s.charCodeAt(ctx.p += 2)) === 10) ctx.p++;
+          		else if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10) ctx.p += 2;
+          	}
+          	let parsed = "";
+          	let sliceStart = ctx.p;
+          	let state = 0;
+          	for (; ctx.p < ctx.s.length; ctx.p++) {
+          		c = ctx.s.charCodeAt(ctx.p);
+          		if (isMultiline && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10)) state = state && 3;
+          		else if (c < 32 && c !== 9 || c === 127) TomlError.x("control characters are not allowed in strings", ctx);
+          		else if ((!state || state === 3) && c === first && (!isMultiline || ctx.s.charCodeAt(ctx.p + 1) === first && ctx.s.charCodeAt(ctx.p + 2) === first)) {
+          			if (isMultiline) {
+          				if (ctx.s.charCodeAt(ctx.p + 3) === first) ctx.p++;
+          				if (ctx.s.charCodeAt(ctx.p + 3) === first) ctx.p++;
+          			}
+          			if (!state) {
+          				let s = ctx.s.slice(sliceStart, ctx.p);
+          				parsed = parsed ? parsed + s : s;
+          			}
+          			ctx.p += isMultiline ? 3 : 1;
+          			return parsed;
+          		} else if (!state) {
+          			if (!isLiteral && c === 92) {
+          				parsed += ctx.s.slice(sliceStart, sliceStart = ctx.p);
+          				state = 1;
+          			}
+          		} else if (state === 1) {
+          			if (c === 120 || c === 117 || c === 85) {
+          				let errPtr = ctx.p++ - 1;
+          				let value = 0;
+          				let len = c === 120 ? 2 : c === 117 ? 4 : 8;
+          				for (let j = 0; j < len; j++, ctx.p++) {
+          					let hex = ctx.s.charCodeAt(ctx.p);
+          					let digit = hex >= 48 && hex <= 57 ? hex - 48 : hex >= 65 && hex <= 70 ? hex - 65 + 10 : hex >= 97 && hex <= 102 ? hex - 97 + 10 : -1;
+          					if (digit < 0) TomlError.x("invalid non-hex character in unicode escape", ctx);
+          					value = value << 4 | digit;
+          				}
+          				if (value < 0 || value > 1114111 || value >= 55296 && value <= 57343) TomlError.x("invalid unicode escape", ctx, errPtr);
+          				parsed += String.fromCodePoint(value);
+          				sliceStart = ctx.p--;
+          				state = 0;
+          			} else if (isMultiline && (c === 32 || c === 9)) state = 2;
+          			else {
+          				if (c === 98) parsed += "\b";
+          				else if (c === 116) parsed += "	";
+          				else if (c === 110) parsed += "\n";
+          				else if (c === 102) parsed += "\f";
+          				else if (c === 114) parsed += "\r";
+          				else if (c === 101) parsed += "\x1B";
+          				else if (c === 34) parsed += "\"";
+          				else if (c === 92) parsed += "\\";
+          				else TomlError.x("unrecognised escape sequence", ctx);
+          				sliceStart = ctx.p + 1;
+          				state = 0;
+          			}
+          		} else if (c !== 32 && c !== 9) {
+          			if (state === 2) TomlError.x("invalid escape: only line-ending whitespace may be escaped", ctx, sliceStart);
+          			state = !isLiteral && c === 92 ? 1 : 0;
+          			sliceStart = ctx.p;
+          		}
+          	}
+          	TomlError.x("unfinished string", ctx, startPtr);
+          }
+          //#endregion
+          //#region src/date.ts
+          let DATE_TIME_RE = /^(\d{4}-\d{2}-\d{2})?[Tt ]?(?:(\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|z|[-+]\d{2}:\d{2})?$/i;
+          var TomlDate = class TomlDate extends Date {
+          	#hasDate = false;
+          	#hasTime = false;
+          	#offset = null;
+          	constructor(date, fasttype, unsafeDelim) {
+          		let hasDate = true;
+          		let hasTime = true;
+          		let offset = "Z";
+          		let c;
+          		if (typeof date === "string") {
+          			if (fasttype) prep: {
+          				if (fasttype < 3) {
+          					if (+date.slice(11, 13) > 23) {
+          						date = "";
+          						break prep;
+          					}
+          					if (fasttype === 2) {
+          						offset = null;
+          						date += "Z";
+          					} else if ((c = date.charCodeAt(date.length - 1)) !== 90 && c !== 122) offset = date.slice(date.length - 6);
+          					if (unsafeDelim) date = date.slice(0, 10) + "T" + date.slice(11);
+          				} else if (fasttype === 4) date = +date.slice(0, 2) > 23 ? "" : `0000-01-01T${date}Z`;
+          				hasDate = fasttype !== 4;
+          				hasTime = fasttype !== 3;
+          			}
+          			else {
+          				let match = date.match(DATE_TIME_RE);
+          				if (match) {
+          					if (!match[1]) {
+          						hasDate = false;
+          						date = `0000-01-01T${date}`;
+          					}
+          					hasTime = !!match[2];
+          					hasTime && date[10] === " " && (date = date.replace(" ", "T"));
+          					if (match[2] && +match[2] > 23) date = "";
+          					else {
+          						offset = match[3] || null;
+          						if (!offset && hasTime) date += "Z";
+          					}
+          				} else date = "";
+          			}
+          		}
+          		super(date);
+          		if (!isNaN(this.getTime())) {
+          			this.#hasDate = hasDate;
+          			this.#hasTime = hasTime;
+          			this.#offset = offset;
+          		}
+          	}
+          	isDateTime() {
+          		return this.#hasDate && this.#hasTime;
+          	}
+          	isLocal() {
+          		return !this.#hasDate || !this.#hasTime || !this.#offset;
+          	}
+          	isDate() {
+          		return this.#hasDate && !this.#hasTime;
+          	}
+          	isTime() {
+          		return this.#hasTime && !this.#hasDate;
+          	}
+          	isValid() {
+          		return this.#hasDate || this.#hasTime;
+          	}
+          	toISOString() {
+          		let iso = super.toISOString();
+          		if (this.isDate()) return iso.slice(0, 10);
+          		if (this.isTime()) return iso.slice(11, 23);
+          		if (this.#offset === null) return iso.slice(0, -1);
+          		if (this.#offset === "Z" || this.#offset === "z") return iso;
+          		let offset = +this.#offset.slice(1, 3) * 60 + +this.#offset.slice(4, 6);
+          		offset = this.#offset[0] === "-" ? offset : -offset;
+          		return (/* @__PURE__ */ new Date(this.getTime() - offset * 6e4)).toISOString().slice(0, -1) + this.#offset;
+          	}
+          	static wrapAsOffsetDateTime(jsDate, offset = "Z") {
+          		let date = new TomlDate(jsDate);
+          		date.#offset = offset;
+          		return date;
+          	}
+          	static wrapAsLocalDateTime(jsDate) {
+          		let date = new TomlDate(jsDate);
+          		date.#offset = null;
+          		return date;
+          	}
+          	static wrapAsLocalDate(jsDate) {
+          		let date = new TomlDate(jsDate);
+          		date.#hasTime = false;
+          		date.#offset = null;
+          		return date;
+          	}
+          	static wrapAsLocalTime(jsDate) {
+          		let date = new TomlDate(jsDate);
+          		date.#hasDate = false;
+          		date.#offset = null;
+          		return date;
+          	}
+          };
+          //#endregion
+          //#region src/extract.ts
+          function isDigit(char, base = 10) {
+          	return base === 16 ? char > 47 && char < 58 || char > 64 && char < 71 || char > 96 && char < 103 : char > 47 && char < 48 + base;
+          }
+          function isEndOfValue(char, delim) {
+          	return char === 32 || char === 9 || char === 10 || char === 13 || delim && (char === delim || char === 44) || char === 35;
+          }
+          /** @internal */
+          function extractValue(ctx, end) {
+          	let errPtr = ctx.p;
+          	let c = ctx.s.charCodeAt(ctx.p);
+          	if (c === 91 || c === 123) {
+          		ctx.d-- || TomlError.x("document contains excessively nested structures. aborting.", ctx);
+          		let value = c === 91 ? parseArray(ctx) : parseInlineTable(ctx);
+          		ctx.d++;
+          		return value;
+          	}
+          	if (c === 34 || c === 39) return parseString(ctx);
+          	if (c === 116) {
+          		if (ctx.s.charCodeAt(++ctx.p) !== 114 || ctx.s.charCodeAt(++ctx.p) !== 117 || ctx.s.charCodeAt(++ctx.p) !== 101) TomlError.x("invalid value", ctx, errPtr);
+          		return ctx.p++, true;
+          	}
+          	if (c === 102) {
+          		if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 108 || ctx.s.charCodeAt(++ctx.p) !== 115 || ctx.s.charCodeAt(++ctx.p) !== 101) TomlError.x("invalid value", ctx, errPtr);
+          		return ctx.p++, false;
+          	}
+          	if (c === 43 || c === 45) return parseNumber(ctx, ctx.p, ctx.s.charCodeAt(++ctx.p), 44 - c, end);
+          	if (ctx.s.charCodeAt(ctx.p + 4) === 45 && ctx.s.charCodeAt(ctx.p + 7) === 45) return parseDate(ctx, c, end);
+          	if (ctx.s.charCodeAt(ctx.p + 2) === 58) return parseTime(ctx, c, end);
+          	return parseNumber(ctx, ctx.p, c, 0, end);
+          }
+          function parseNumber(ctx, startPtr, startChr, sign, endChr) {
+          	let c = startChr;
+          	let state = 0;
+          	let hasUnderscores = false;
+          	if (c === 105) {
+          		if (ctx.s.charCodeAt(++ctx.p) !== 110 || ctx.s.charCodeAt(++ctx.p) !== 102) TomlError.x("invalid value", ctx, startPtr);
+          		return ctx.p++, (sign || 1) / 0;
+          	}
+          	if (c === 110) {
+          		if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 110) TomlError.x("invalid value", ctx, startPtr);
+          		return ctx.p++, NaN;
+          	}
+          	if (c === 48) {
+          		if (++ctx.p >= ctx.s.length || isEndOfValue(c = ctx.s.charCodeAt(ctx.p), endChr)) return ctx.bi === true ? 0n : 0;
+          		if (!sign) {
+          			if (c === 120) return parseIntegerBaseN(ctx, startPtr, 16, endChr);
+          			else if (c === 98) return parseIntegerBaseN(ctx, startPtr, 2, endChr);
+          			else if (c === 111) return parseIntegerBaseN(ctx, startPtr, 8, endChr);
+          		}
+          		if (c === 46) state = 2;
+          		else if (c === 101 || c === 69) state = 4;
+          		else TomlError.x("illegal leading zero", ctx, startPtr);
+          	} else if (!isDigit(c)) TomlError.x("invalid value", ctx, startPtr);
+          	while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) {
+          		if (!state) state = 1;
+          		if (c === 95) {
+          			if (!(state & 1)) TomlError.x("illegal underscore", ctx);
+          			state += 11;
+          			hasUnderscores = true;
+          		} else if (state === 1 && c === 46) state = 2;
+          		else if ((state === 1 || state === 3) && (c === 101 || c === 69)) state = 4;
+          		else if (state === 4 && (c === 43 || c === 45)) state = 6;
+          		else if (!isDigit(c)) TomlError.x(`illegal character in numeric literal`, ctx);
+          		else if (state > 9) state -= 11;
+          		else if (!(state & 1)) state++;
+          	}
+          	if (!state) {
+          		let val = (startChr - 48) * (sign || 1);
+          		return ctx.bi === true ? BigInt(val) : val;
+          	}
+          	if (!(state & 1)) TomlError.x("unfinished numeric value", ctx, startPtr);
+          	let str = ctx.s.slice(startPtr, ctx.p);
+          	if (hasUnderscores) str = str.replaceAll("_", "");
+          	return state > 1 ? parseFloat(str) : parseInteger(ctx, str, 10, startPtr);
+          }
+          function parseIntegerBaseN(ctx, startPtr, base, endChr) {
+          	let c, underscore = 1;
+          	while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) if (c === 95) {
+          		if (underscore & 1) TomlError.x("illegal underscore", ctx);
+          		underscore = 3;
+          	} else if (!isDigit(c, base)) TomlError.x(`illegal character in numeric literal`, ctx);
+          	else if (underscore & 1) underscore--;
+          	if (underscore & 1) TomlError.x("unfinished numeric value", ctx);
+          	let str = ctx.s.slice(startPtr + 2, ctx.p);
+          	if (underscore) str = str.replaceAll("_", "");
+          	return parseInteger(ctx, str, base, startPtr);
+          }
+          function parseInteger(ctx, str, base, startPtr) {
+          	if (ctx.bi !== true) int: {
+          		let val = parseInt(str, base);
+          		if (!Number.isSafeInteger(val)) {
+          			if (ctx.bi) break int;
+          			TomlError.x("integer value cannot be represented losslessly", ctx, startPtr);
+          		}
+          		return val;
+          	}
+          	return base === 10 ? BigInt(str) : BigInt((base === 2 ? "0b" : base === 8 ? "0o" : "0x") + str);
+          }
+          function parseDate(ctx, c, endChr) {
+          	let startPtr = ctx.p++, unsafeSeparator;
+          	if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++))) return parseNumber(ctx, ctx.p = startPtr, c, 0, endChr);
+          	ctx.p += 5;
+          	if (!isDigit(ctx.s.charCodeAt(ctx.p++))) TomlError.x("invalid date-time: date part is malformed", ctx, startPtr);
+          	if (ctx.p >= ctx.s.length || ((c = ctx.s.charCodeAt(ctx.p)) !== 32 || (unsafeSeparator = true, !isDigit(ctx.s.charCodeAt(ctx.p + 1)))) && c !== 84 && c !== 116) return readDate(ctx, ctx.s.slice(startPtr, ctx.p), 3, false, startPtr);
+          	if (ctx.s.charCodeAt(ctx.p += 3) !== 58) TomlError.x("invalid date-time: time part is malformed", ctx, startPtr);
+          	if (ctx.s.charCodeAt(ctx.p += 3) === 58) ctx.p += 3;
+          	if (ctx.s.charCodeAt(ctx.p) === 46) while (isDigit(ctx.s.charCodeAt(++ctx.p)));
+          	if (c = ctx.s.charCodeAt(ctx.p)) {
+          		if (c === 90 || c === 122) return readDate(ctx, ctx.s.slice(startPtr, ++ctx.p), 1, unsafeSeparator, startPtr, "[+00:00]");
+          		if (c === 43 || c === 45) return readDate(ctx, ctx.s.slice(startPtr, ctx.p += 6), 1, unsafeSeparator, startPtr, !ctx.ld && "[" + ctx.s.slice(ctx.p - 6, ctx.p) + "]");
+          	}
+          	return readDate(ctx, ctx.s.slice(startPtr, ctx.p), 2, unsafeSeparator, startPtr);
+          }
+          function parseTime(ctx, c, endChr) {
+          	let start = ctx.p;
+          	if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(++ctx.p))) return parseNumber(ctx, --ctx.p, c, 0, endChr);
+          	if (ctx.s.charCodeAt(ctx.p += 4) === 58) ctx.p += 3;
+          	if (ctx.s.charCodeAt(ctx.p) === 46) while (isDigit(ctx.s.charCodeAt(++ctx.p)));
+          	return readDate(ctx, ctx.s.slice(start, ctx.p), 4, false, start);
+          }
+          function readDate(ctx, str, type, unsafeDelim, errPtr, temporalSuffix) {
+          	if (ctx.ld) {
+          		let date = new TomlDate(str, type, unsafeDelim);
+          		if (!date.isValid()) TomlError.x("invalid date", ctx, errPtr);
+          		return date;
+          	}
+          	try {
+          		if (temporalSuffix) str += temporalSuffix;
+          		switch (type) {
+          			case 1: return Temporal.ZonedDateTime.from(str);
+          			case 2: return Temporal.PlainDateTime.from(str);
+          			case 3: return Temporal.PlainDate.from(str);
+          			case 4: return Temporal.PlainTime.from(str);
+          		}
+          	} catch (e) {
+          		TomlError.x(e instanceof Error ? e.message : "" + e, ctx, errPtr);
+          	}
+          }
+          //#endregion
+          //#region src/util.ts
+          /** @internal */
+          function skipComment(ctx) {
+          	for (; ctx.p < ctx.s.length; ctx.p++) {
+          		let c = ctx.s.charCodeAt(ctx.p);
+          		if (c === 10) break;
+          		if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10) {
+          			ctx.p++;
+          			break;
+          		}
+          		if (c < 32 && c !== 9 || c === 127) TomlError.x("control characters are not allowed in comments", ctx);
+          	}
+          }
+          /** @internal */
+          function skipVoid(ctx, banNewLines, banComments) {
+          	let c;
+          	while (ctx.p < ctx.s.length) {
+          		while (ctx.p < ctx.s.length && ((c = ctx.s.charCodeAt(ctx.p)) === 32 || c === 9 || !banNewLines && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10))) ctx.p++;
+          		if (banComments || c !== 35) break;
+          		skipComment(ctx);
+          	}
+          }
+          //#endregion
+          //#region src/struct.ts
+          /** @internal */
+          function parseKey(ctx, end = 61) {
+          	let startPtr;
+          	let state = 0;
+          	let parsed = [];
+          	let sliceStart;
+          	let c = ctx.s.charCodeAt(startPtr = ctx.p);
+          	do
+          		if (c === end) {
+          			if (!state) TomlError.x("unexpected end of key", ctx);
+          			if (state === 1) parsed.push(ctx.s.slice(sliceStart, ctx.p));
+          			return ctx.p++, parsed;
+          		} else if (c === 46) {
+          			if (!state) TomlError.x("illegal empty bare key", ctx);
+          			if (state === 1) parsed.push(ctx.s.slice(sliceStart, ctx.p));
+          			state = 0;
+          		} else if (!state && (c === 34 || c === 39)) {
+          			if (c === ctx.s.charCodeAt(ctx.p + 1) && c === ctx.s.charCodeAt(ctx.p + 2)) TomlError.x("illegal quoted key: multiline strings are not allowed", ctx);
+          			parsed.push(parseString(ctx));
+          			state = 2;
+          			ctx.p--;
+          		} else if (c === 32 || c === 9) {
+          			if (state === 1) {
+          				parsed.push(ctx.s.slice(sliceStart, ctx.p));
+          				state = 2;
+          			}
+          		} else if (state === 2 || c < 48 && c !== 45 || c > 57 && c < 65 || c > 90 && c < 97 && c !== 95 || c > 122) TomlError.x("illegal character in key", ctx);
+          		else if (!state) {
+          			state = 1;
+          			sliceStart = ctx.p;
+          		}
+          	while (c = ctx.s.charCodeAt(++ctx.p));
+          	TomlError.x("incomplete key-value: cannot find end of key", ctx, startPtr);
+          }
+          /** @internal */
+          function parseInlineTable(ctx) {
+          	let startPtr = ctx.p++;
+          	let res = Object.create(null);
+          	let seen = /* @__PURE__ */ new Set();
+          	let c;
+          	while (ctx.p < ctx.s.length) {
+          		skipVoid(ctx);
+          		if ((c = ctx.s.charCodeAt(ctx.p)) === 125) {
+          			ctx.p++;
+          			return res;
+          		}
+          		let k;
+          		let t = res;
+          		let hasOwn = false;
+          		let errPtr = ctx.p;
+          		let key = parseKey(ctx);
+          		for (let i = 0; i < key.length; i++) {
+          			if (i) t = hasOwn ? t[k] : t[k] = Object.create(null);
+          			k = key[i];
+          			if ((hasOwn = Object.hasOwn(t, k)) && (typeof t[k] !== "object" || seen.has(t[k]))) TomlError.x("trying to redefine an already defined value", ctx, errPtr);
+          			let unsafe = k === "__proto__";
+          			if (ctx.uk && (unsafe || k === "constructor")) {
+          				t = ctx.uk !== 1 && TomlError.x("document contains an unsafe property", ctx, errPtr);
+          				break;
+          			}
+          			if (!hasOwn && unsafe) Object.defineProperty(t, k, {
+          				enumerable: true,
+          				configurable: true,
+          				writable: true
+          			});
+          		}
+          		if (hasOwn) TomlError.x("trying to redefine an already defined value", ctx, errPtr);
+          		skipVoid(ctx, true, true);
+          		let value = extractValue(ctx, 125);
+          		if (t && typeof (t[k] = value) === "object") seen.add(value);
+          		skipVoid(ctx);
+          		if ((c = ctx.s.charCodeAt(ctx.p++)) === 125) return res;
+          		if (c !== 44) TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
+          	}
+          	TomlError.x("unfinished table", ctx, startPtr);
+          }
+          /** @internal */
+          function parseArray(ctx) {
+          	let startPtr = ctx.p++;
+          	let res = [];
+          	let c;
+          	while (ctx.p < ctx.s.length) {
+          		skipVoid(ctx);
+          		if ((c = ctx.s.charCodeAt(ctx.p)) === 93) {
+          			ctx.p++;
+          			return res;
+          		}
+          		res.push(extractValue(ctx, 93));
+          		skipVoid(ctx);
+          		if ((c = ctx.s.charCodeAt(ctx.p++)) === 93) return res;
+          		if (c !== 44) TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
+          	}
+          	TomlError.x("unfinished array", ctx, startPtr);
+          }
+          //#endregion
+          //#region src/parse.ts
+          function peekTable(ctx, key, table, meta, type) {
+          	let t = table;
+          	let m = meta;
+          	let k;
+          	let hasOwn = false;
+          	let state;
+          	for (let i = 0; i < key.length; i++) {
+          		if (i) {
+          			t = hasOwn ? t[k] : t[k] = Object.create(null);
+          			m = (state = m[k]).c;
+          			if (type === 0 && (state.t === 1 || state.t === 2)) return null;
+          			if (state.t === 2) {
+          				let l = t.length - 1;
+          				t = t[l];
+          				m = m[l].c;
+          			}
+          		}
+          		k = key[i];
+          		if ((hasOwn = Object.hasOwn(t, k)) && m[k]?.t === 0 && m[k]?.d) return null;
+          		if (!hasOwn) {
+          			let unsafe = k === "__proto__";
+          			if (ctx.uk && (unsafe || k === "constructor")) return false;
+          			if (unsafe) {
+          				Object.defineProperty(t, k, {
+          					enumerable: true,
+          					configurable: true,
+          					writable: true
+          				});
+          				Object.defineProperty(m, k, {
+          					enumerable: true,
+          					configurable: true,
+          					writable: true
+          				});
+          			}
+          			m[k] = {
+          				t: i < key.length - 1 && type === 2 ? 3 : type,
+          				d: false,
+          				i: 0,
+          				c: Object.create(null)
+          			};
+          		}
+          	}
+          	state = m[k];
+          	if (state.t !== type && !(type === 1 && state.t === 3)) return null;
+          	if (type === 2) {
+          		if (!state.d) {
+          			state.d = true;
+          			t[k] = [];
+          		}
+          		t[k].push(t = Object.create(null));
+          		state.c[state.i++] = state = {
+          			t: 1,
+          			d: false,
+          			i: 0,
+          			c: Object.create(null)
+          		};
+          	}
+          	if (state.d) return null;
+          	state.d = true;
+          	if (type === 1) t = hasOwn ? t[k] : t[k] = Object.create(null);
+          	else if (type === 0 && hasOwn) return null;
+          	return [
+          		k,
+          		t,
+          		state.c
+          	];
+          }
+          function validateTablePeek(ctx, peek, ptr) {
+          	if (peek === null || ctx.uk === 2) TomlError.x(peek === null ? "trying to redefine an already defined table or value" : "document contains an unsafe property", ctx, ptr);
+          }
+          function parse(toml, options = {}) {
+          	let ctx = {
+          		s: toml,
+          		p: 0,
+          		d: options.maxDepth ?? 1e3,
+          		bi: options.integersAsBigInt ?? false,
+          		ld: options.useLegacyDate ?? true,
+          		uk: options.unsafeKeyBehaviour === "throw" ? 2 : options.unsafeKeyBehaviour === "drop" ? 1 : 0
+          	};
+          	let res = Object.create(null);
+          	let meta = Object.create(null);
+          	let tmp;
+          	let skipping = false;
+          	let tbl = res;
+          	let m = meta;
+          	if (toml.charCodeAt(0) === 65279) ctx.p++;
+          	skipVoid(ctx);
+          	while (ctx.p < toml.length) {
+          		if (toml.charCodeAt(ctx.p) === 91) {
+          			let isTableArray = toml.charCodeAt(++ctx.p) === 91;
+          			tmp = ctx.p += +isTableArray;
+          			skipping = false;
+          			let k = parseKey(ctx, 93);
+          			if (isTableArray) {
+          				if (toml.charCodeAt(ctx.p) !== 93) TomlError.x("expected end of table array declaration", ctx);
+          				ctx.p++;
+          			}
+          			let p = peekTable(ctx, k, res, meta, isTableArray ? 2 : 1);
+          			if (!p) {
+          				validateTablePeek(ctx, p, tmp);
+          				skipping = true;
+          			} else {
+          				m = p[2];
+          				tbl = p[1];
+          			}
+          		} else {
+          			tmp = ctx.p;
+          			let p = peekTable(ctx, parseKey(ctx), tbl, m, 0);
+          			if (!p && !skipping) validateTablePeek(ctx, p, tmp);
+          			skipVoid(ctx, true, true);
+          			let v = extractValue(ctx, void 0);
+          			if (p && !skipping) p[1][p[0]] = v;
+          		}
+          		skipVoid(ctx, true);
+          		if (ctx.p < toml.length && (tmp = toml.charCodeAt(ctx.p)) !== 10 && (tmp !== 13 || toml.charCodeAt(ctx.p + 1) !== 10)) TomlError.x("each key-value declaration must be followed by an end-of-line", ctx);
+          		skipVoid(ctx);
+          	}
+          	return res;
+          }
+          //#endregion
+          //#region src/stringify.ts
+          let BARE_KEY = /^[a-z0-9-_]+$/i;
+          let HAS_WELLFORMED = !!"".isWellFormed;
+          function extendedTypeOf(obj) {
+          	let type = typeof obj;
+          	if (type === "object") {
+          		if (Array.isArray(obj)) return "array";
+          		if (typeof obj.getUTCDate === "function" && obj instanceof Date) return "date";
+          		if (globalThis.Temporal) {
+          			if (obj.until) {
+          				if (obj instanceof Temporal.ZonedDateTime) return "temporal/tz+uc";
+          				if (obj instanceof Temporal.PlainDateTime || obj instanceof Temporal.PlainDate) return "temporal/uc";
+          				if (obj instanceof Temporal.PlainTime || obj instanceof Temporal.Instant) return "temporal";
+          				if (obj instanceof Temporal.PlainYearMonth) return "temporal/x";
+          			} else if (obj.toPlainDate && obj instanceof Temporal.PlainMonthDay || obj.negated && obj instanceof Temporal.Duration) return "temporal/x";
+          		}
+          	}
+          	return type;
+          }
+          function isArrayOfTables(obj) {
+          	for (let i = 0; i < obj.length; i++) if (extendedTypeOf(obj[i]) !== "object") return false;
+          	return obj.length != 0;
+          }
+          function formatWellFormedStringUnchecked(s) {
+          	return JSON.stringify(s).replaceAll("", "\\u007f");
+          }
+          function formatString(s) {
+          	return formatWellFormedStringUnchecked(HAS_WELLFORMED ? s.toWellFormed() : s);
+          }
+          function formatKey(s) {
+          	if (BARE_KEY.test(s)) return s;
+          	if (HAS_WELLFORMED && !s.isWellFormed()) throw new RangeError("key contains illegal lone surrogates");
+          	return formatWellFormedStringUnchecked(s);
+          }
+          function stringifyValue(val, type, depth, numberAsFloat, strictTemporal) {
+          	if (depth === 0) throw new Error("Could not stringify the object: maximum object depth exceeded");
+          	switch (type) {
+          		case "number":
+          			if (isNaN(val)) return "nan";
+          			if (val === Infinity) return "inf";
+          			if (val === -Infinity) return "-inf";
+          			if (Number.isInteger(val) && (numberAsFloat || !Number.isSafeInteger(val))) return val.toFixed(1);
+          		case "bigint":
+          		case "boolean":
+          		case "temporal": return val.toString();
+          		case "string": return formatString(val);
+          		case "date":
+          			if (isNaN(val.getTime())) throw new TypeError("cannot serialize invalid date");
+          			return val.toISOString();
+          		case "object": return stringifyInlineTable(val, depth, numberAsFloat, strictTemporal);
+          		case "array": return stringifyArray(val, depth, numberAsFloat, strictTemporal);
+          		case "temporal/tz+uc": if (strictTemporal) {
+          			let tz = val.timeZoneId;
+          			let tzc = tz.charCodeAt(0);
+          			if (tzc !== 43 && tzc !== 45 && (tzc !== 85 && tzc !== 71 && tzc !== 90 && tzc !== 69 || tz !== "UTC" && tz !== "UCT" && tz !== "Universal" && tz !== "Zulu" && !tz.startsWith("GMT") && tz !== "Greenwich" && !tz.startsWith("Etc/"))) throw new TypeError("Temporal objects with an IANA timezone are not allowed in Temporal strict mode");
+          		}
+          		case "temporal/uc":
+          			if (strictTemporal && val.calendarId !== "iso8601") throw new TypeError("Temporal objects with a non-default calendar are not allowed in Temporal strict mode");
+          			return val.toString({
+          				calendarName: "never",
+          				timeZoneName: "never"
+          			});
+          		case "temporal/x": throw new TypeError("Unsupported " + val[Symbol.toStringTag]);
+          	}
+          }
+          function stringifyInlineTable(obj, depth, numberAsFloat, strictTemporal) {
+          	let keys = Object.keys(obj);
+          	if (keys.length === 0) return "{}";
+          	let res = "{ ";
+          	for (let i = 0; i < keys.length; i++) {
+          		let k = keys[i];
+          		if (i) res += ", ";
+          		res += formatKey(k) + " = " + stringifyValue(obj[k], extendedTypeOf(obj[k]), depth - 1, numberAsFloat, strictTemporal);
+          	}
+          	return res + " }";
+          }
+          function stringifyArray(array, depth, numberAsFloat, strictTemporal) {
+          	if (array.length === 0) return "[]";
+          	let res = "[ ";
+          	for (let i = 0; i < array.length; i++) {
+          		if (i) res += ", ";
+          		if (array[i] === null || array[i] === void 0) throw new TypeError("arrays cannot contain null or undefined values");
+          		res += stringifyValue(array[i], extendedTypeOf(array[i]), depth - 1, numberAsFloat, strictTemporal);
+          	}
+          	return res + " ]";
+          }
+          function stringifyArrayTable(array, key, depth, numberAsFloat, strictTemporal) {
+          	if (depth === 0) throw new Error("Could not stringify the object: maximum object depth exceeded");
+          	let res = "";
+          	for (let i = 0; i < array.length; i++) {
+          		res += `${res && "\n"}[[${key}]]\n`;
+          		res += stringifyTable(0, array[i], key, depth, numberAsFloat, strictTemporal);
+          	}
+          	return res;
+          }
+          function stringifyTable(tableKey, obj, prefix, depth, numberAsFloat, strictTemporal) {
+          	if (depth === 0) throw new Error("Could not stringify the object: maximum object depth exceeded");
+          	let preamble = "";
+          	let tables = "";
+          	let keys = Object.keys(obj);
+          	for (let i = 0; i < keys.length; i++) {
+          		let k = keys[i];
+          		if (obj[k] !== null && obj[k] !== void 0) {
+          			let type = extendedTypeOf(obj[k]);
+          			if (type === "symbol" || type === "function") throw new TypeError(`cannot serialize values of type '${type}'`);
+          			let key = formatKey(k);
+          			if (type === "array" && isArrayOfTables(obj[k])) tables += (tables && "\n") + stringifyArrayTable(obj[k], prefix ? `${prefix}.${key}` : key, depth - 1, numberAsFloat, strictTemporal);
+          			else if (type === "object") {
+          				let tblKey = prefix ? `${prefix}.${key}` : key;
+          				tables += (tables && "\n") + stringifyTable(tblKey, obj[k], tblKey, depth - 1, numberAsFloat, strictTemporal);
+          			} else {
+          				preamble += key;
+          				preamble += " = ";
+          				preamble += stringifyValue(obj[k], type, depth, numberAsFloat, strictTemporal);
+          				preamble += "\n";
+          			}
+          		}
+          	}
+          	if (tableKey && (preamble || !tables)) preamble = preamble ? `[${tableKey}]\n${preamble}` : `[${tableKey}]`;
+          	return preamble && tables ? `${preamble}\n${tables}` : preamble || tables;
+          }
+          function stringify(obj, { maxDepth = 1e3, numbersAsFloat = false, strictTemporal = false } = {}) {
+          	if (extendedTypeOf(obj) !== "object") throw new TypeError("stringify can only be called with an object");
+          	let str = stringifyTable(0, obj, "", maxDepth, numbersAsFloat, strictTemporal);
+          	if (str[str.length - 1] !== "\n") return str + "\n";
+          	return str;
+          }
+          //#endregion
+          //#region src/index.ts
+          /** @deprecated use `import * as ... from 'smol-toml'` instead */
+          var src_default = {
+          	parse,
+          	stringify,
+          	TomlDate,
+          	TomlError
+          };
+          //#endregion
+          exports.TomlDate = TomlDate;
+          exports.TomlError = TomlError;
+          exports.default = src_default;
+          exports.parse = parse;
+          exports.stringify = stringify;
+          
+          
+          return exports.parse; })();
+          const key = 'localeOverride'
+          const zh = 'zh-CN'
+          
+          class Notice extends Error {}
+          function check(ok, message) {
+            if (!ok) throw new Notice(message)
+          }
+          
+          function parseConfig(text) {
+            try {
+              const doc = parse(text.replace(/^\uFEFF/,''),{integersAsBigInt:'asNeeded'})
+              const section = doc.desktop
+              if (section !== undefined && (Object.prototype.toString.call(section) !== '[object Object]')) throw Error()
+              return doc
+            } catch {
+              throw new Notice('无法安全解析这份 TOML 配置，请保留原文件并检查格式。')
+            }
+          }
+          function locale(doc) {
+            const v = doc.desktop?.[key] ?? null
+            check(v === null || typeof v === 'string' && /^[a-zA-Z0-9_-]{0,48}$/.test(v), '语言字段格式无法识别，已停止。')
+            return v
+          }
+          // Each proposed edit must parse back to the original data except for one setting.
+          // Never serialize the whole TOML file. Comments, provider entries and formatting stay intact.
+          function plan(text, target) {
+            const doc = parseConfig(text)
+            const previous = locale(doc)
+            if (previous === target) return {text,previous}
+            // Keep the byte order mark out of the first TOML key or section header.
+            if (text.startsWith('\uFEFF')) {
+              const result=plan(text.slice(1),target)
+              return {...result,text:'\uFEFF'+result.text,at:result.at+1}
+            }
+            const nl = text.includes('\r\n') ? '\r\n' : '\n'
+            const edits = []
+            if (previous !== null) {
+              const lines = /^[ \t]*(?:desktop[ \t]*\.[ \t]*)?(?:localeOverride|"localeOverride"|'localeOverride')[ \t]*=[ \t]*(["'])([\w-]*)\1[ \t]*(?:#[^\r\n]*)?(?=\r?$)/gm
+              for (const m of text.matchAll(lines)) {
+                if (m[2] !== previous) continue
+                if (target === null) {
+                  const end = m.index + m[0].length
+                  edits.push([m.index, m[0].length + (text.startsWith('\r\n',end)?2:text[end]==='\n'?1:0),''])
+                } else {
+                  edits.push([m.index + m[0].indexOf(m[1],m[0].indexOf('=')) + 1,previous.length,target])
+                }
+              }
+            } else {
+              const line = 'localeOverride = "' + target + '"'
+              const headers = /^[ \t]*\[[ \t]*(?:desktop|"desktop"|'desktop')[ \t]*\][ \t]*(?:#[^\r\n]*)?(?=\r?$)/gm
+              for (const h of text.matchAll(headers)) edits.push([h.index+h[0].length,0,nl+line])
+              const gap = !text || text.endsWith('\n') ? '' : nl
+              edits.push([text.length,0,gap+'[desktop]'+nl+line+nl])
+              // Existing dotted desktop keys can only be expanded as another dotted key.
+              edits.push([0,0,'desktop.'+line+nl])
+            }
+            if (target === null) delete doc.desktop[key]
+            else (doc.desktop ??= Object.create(null))[key] = target
+            for (const [at, length, value] of edits.slice(0,24)) {
+              const candidate = text.slice(0,at)+value+text.slice(at+length)
+              try {
+                if (same(parseConfig(candidate),doc)) return {text:candidate,previous,at,added:value,removed:text.slice(at,at+length)}
+              } catch { /* reject edits that would disturb a different TOML section */ }
+            }
+            throw new Notice('此配置使用了暂未支持的写法，未改动任何设置。')
+          }
+          
+          // Pure installation and restore logic. Adapter handles the local filesystem.
+          function same(a,b) {
+           if(Object.is(a,b))return true
+           if(!a||!b||typeof a!=='object'||typeof b!=='object')return false
+           if(a instanceof Date||b instanceof Date)return a instanceof Date&&b instanceof Date&&a.getTime()===b.getTime()
+           if(Array.isArray(a)!==Array.isArray(b))return false
+           var keys=Object.keys(a)
+           return keys.length===Object.keys(b).length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&same(a[k],b[k]))
+          }
+          function decide(client){
+           if(!client||client.identifier!=='com.openai.codex'||client.intact!==true)return false
+           return ['26.1212.42035','26.1212.32238'].includes(client.version)&&['arm64','x86_64'].includes(client.cpu)
+          }
+          function transaction(io,mode,seen){
+           const raw=io.read('config'),state=io.read('record'),text=raw===null?'':raw
+           check(seen.config===raw&&seen.record===state,'配置已更新，请重新打开工具。')
+           check(!io.running(),'请完全退出 ChatGPT 和 Codex 后再操作。')
+           const old=locale(parseConfig(text))
+           if(mode==='install'){
+            check(decide(io.client()),'客户端版本或签名尚未核对，已停止启用。')
+            if(old===zh)return '已启用简体中文。'
+            check(state===null,'有未处理的还原记录。')
+            const next=plan(text,zh)
+            const record=JSON.stringify({v:1,previous:old,created:raw===null,at:next.at,length:next.added.length,before:io.sum(text),after:io.sum(next.text)})
+            io.write('record',null,record)
+            try{
+             check(io.read('record')===record,'还原记录写入失败。')
+             io.write('config',raw,next.text)
+             check(io.read('config')===next.text,'写入后配置发生变化，请检查语言设置。')
+            } catch(e) {
+             if(io.read('config')===raw&&io.read('record')===record)io.write('record',record,null)
+             throw e
+            }
+            return '已启用内置简体中文，请重新打开客户端。'
+           }
+           check(mode==='restore','未选择操作。')
+           if(state===null)return '没有还原记录。'
+           const r=JSON.parse(state)
+           check(r&&r.v===1&&typeof r.created==='boolean'&&[r.before,r.after].every(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v))&&
+            (r.previous===null||typeof r.previous==='string'&&/^[a-zA-Z0-9_-]{0,48}$/.test(r.previous)&&r.previous!==zh)&&(!r.created||r.before===io.sum('')),'还原记录无效。')
+           if(old===zh){
+            let before
+            if(io.sum(text)===r.after){
+             check(Number.isSafeInteger(r.at)&&r.at>=0&&Number.isSafeInteger(r.length)&&r.length>0&&r.at+r.length<=text.length,'还原位置无效。')
+             before=text.slice(0,r.at)+(r.previous||'')+text.slice(r.at+r.length)
+             check(io.sum(before)===r.before&&locale(parseConfig(before))===r.previous&&plan(before,zh).text===text,'还原记录与配置不一致。')
+            }else before=plan(text,r.previous).text
+            check(io.read('record')===state,'还原记录已更新。')
+            io.write('config',raw,r.created&&before===''?null:before)
+           }else check(old===r.previous,'你已经手动修改了语言，现有设置保持不变。')
+           io.write('record',state,null)
+           return '原语言设置已恢复，请重新打开客户端。'
+          }
+          
+          // macOS 13+ native dialog. No network, app rewriting, admin access or changes to Gatekeeper.
+          ObjC.import('Foundation')
+          ObjC.import('AppKit')
+          function macAdapter() {
+           const unwrap=ObjC.unwrap, fm=$.NSFileManager.defaultManager,home=unwrap($.NSHomeDirectory())
+           const env=unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CODEX_HOME'))
+           const dir=env||home+'/.codex'
+           check(dir.indexOf(home+'/')===0&&dir===unwrap($(dir).stringByStandardizingPath)&&dir===unwrap($(dir).stringByResolvingSymlinksInPath),'只支持当前用户目录中的常规配置文件夹。')
+           check(fm.fileExistsAtPath(dir),'请先打开一次客户端，再完全退出。')
+           const path=key=>dir+(key==='record'?'/.yunzhan-zh-CN-v1.json':'/config.toml')
+           function data(s){return $(s).dataUsingEncoding($.NSUTF8StringEncoding)}
+           function task(exe,args,input){
+            const t=$.NSTask.alloc.init,output=$.NSPipe.pipe
+            t.launchPath=exe;t.arguments=$(args);t.standardOutput=output
+            const stdin=$.NSPipe.pipe
+            t.standardInput=stdin
+            t.launch
+            if(input!==undefined)stdin.fileHandleForWriting.writeData(data(input))
+            stdin.fileHandleForWriting.closeFile
+            const out=output.fileHandleForReading.readDataToEndOfFile
+            t.waitUntilExit
+            if(t.terminationStatus!==0)return null
+            return unwrap($.NSString.alloc.initWithDataEncoding(out,$.NSUTF8StringEncoding)).trim()
+           }
+           function client(){
+            const apps=['/Applications/ChatGPT.app','/Applications/Codex.app',home+'/Applications/ChatGPT.app',home+'/Applications/Codex.app'].filter(p=>fm.fileExistsAtPath(p))
+            if(apps.length!==1)return null
+            const p=apps[0], bundle=$.NSBundle.bundleWithPath(p)
+            if(!bundle)return null
+            const version=unwrap(bundle.objectForInfoDictionaryKey('CFBundleShortVersionString')),identifier=unwrap(bundle.bundleIdentifier)
+            const valid=task('/usr/bin/codesign',['--verify','--strict','-R=anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"',p])!==null
+            return {identifier,version,cpu:task('/usr/bin/uname',['-m']),intact:valid}
+           }
+           function running(){
+            return $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.openai.codex').count>0
+           }
+           function read(key){
+            const p=path(key)
+            if(!fm.fileExistsAtPath(p))return null
+            const meta=fm.attributesOfItemAtPathError(p,null)
+            check(unwrap(meta.objectForKey($.NSFileType))===unwrap($.NSFileTypeRegular)&&Number(unwrap(meta.objectForKey($.NSFileReferenceCount)))===1,'请使用没有链接的普通文件。')
+            check(Number(unwrap(meta.objectForKey($.NSFileSize)))<=(key==='record'?2048:4194304),'文件大小超出限制。')
+            const bytes=$.NSData.dataWithContentsOfFile(p)
+            const s=unwrap($.NSString.alloc.initWithDataEncoding(bytes,$.NSUTF8StringEncoding))
+            check(typeof s==='string'&&data(s).isEqualToData(bytes),'此配置无法无损读取，未进行写入。')
+            return s
+           }
+           function write(key,prior,value){
+            const p=path(key)
+            check(read(key)===prior,'其他程序修改了文件，请重新打开工具。')
+            if(value===null){check(prior!==null&&fm.removeItemAtPathError(p,null),'无法移除还原记录或空配置。');return}
+            const bytes=data(value)
+            check(bytes.length<=(key==='record'?2048:4194304),'文件太大，已停止。')
+            check(bytes.writeToFileOptionsError(p,prior===null?$.NSDataWritingWithoutOverwriting:$.NSDataWritingAtomic,null),'无法保存，请检查本机文件权限。')
+           }
+           function sum(s){
+            const value=task('/usr/bin/shasum',['-a','256'],s)
+            check(value&&/^[a-f0-9]{64}\s/.test(value),'无法校验配置。')
+            return value.slice(0,64)
+           }
+           return {read,write,running,client,sum,dir}
+          }
+          
+          function run(){
+           const io=macAdapter()
+           if(io.dir.indexOf('/yz-ci-')===-1||io.read('config')!==null||io.read('record')!==null)throw Error('not a disposable directory')
+           const c=io.client()
+           if(!decide(c)||c.version!=='26.1212.42035')throw Error('unexpected or unsigned build')
+           const sample='[desktop]\nlocaleOverride = "en-US"\n# keep\n'
+           io.write('config',null,sample)
+           for(const original of [sample,null]){
+            const snap=()=>({config:io.read('config'),record:io.read('record')})
+            transaction(io,'install',snap())
+            if(locale(parseConfig(io.read('config')))!=='zh-CN')throw Error('no Chinese override')
+            transaction(io,'restore',snap())
+            if(io.read('config')!==original||io.read('record')!==null)throw Error('restore mismatch')
+            if(original!==null)io.write('config',original,null)
+           }
+           return 'PASS Codex '+c.cpu+' '+c.version+' Apple signature, language and exact restore'
+          }
+          END_SOURCE_1218
+          
+          /usr/bin/osascript -l JavaScript check.js
+      - name: Check Intel Antigravity vendor build and standalone menu behavior
+        if: always() && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cd "$RUNNER_TEMP"
+          cat > menu.cjs <<'END_SOURCE_1218'
+          'use strict'
+          // Menu labels from AntigravityZH (MIT, Keinx), plus the YunZhan macOS labels.
+          // Run only in the newly launched signed app. No user text or menu text leaves the app.
+          module.exports = function setup({Menu,app},labels,report){
+           if(process.platform!=='darwin'||app.getVersion()!=='2.41.2'||app.getName()!=='Antigravity')return false
+           const groups=new Set(['Antigravity','File','Edit','View','Window','Help','文件','编辑','视图','显示','窗口','帮助'])
+           const commands=['Check for Updates','Restart to Update']
+           const states=['Checking for Updates...','Downloading Update...']
+           const tracked=new WeakSet()
+           function translate(item){
+             const current=item.label
+             const value=Object.hasOwn(labels,current)?labels[current]:undefined
+             if(!value||current===value||item.type==='separator')return false
+             // The update command is dispatched by its English state in 2.41.2.
+             if(item.id==='check-for-updates'&&!tracked.has(item)){
+               if(typeof item.click!=='function')return false
+               const original=item.click
+               const adapted=function(self,win,event){
+                 const step=commands.find(v=>v===item.label||labels[v]===item.label)
+                 if(step)return original.call(item,{label:step},win,event)
+               }
+               try{item.click=adapted}catch{return false}
+               if(item.click!==adapted)return false
+               tracked.add(item)
+             }
+             if(item.id==='check-for-updates'&&![...commands,...states].includes(current))return false
+             item.label=value
+             return item.label===value
+           }
+           function update(){
+             const menu=Menu.getApplicationMenu()
+             if(!menu||!menu.items?.length)return
+             // 2.41.2 uses literal English titles while adding its own File/Edit/View
+             // commands. Keep the default Electron menu intact until setup has finished.
+             const file=menu.items.find(it=>['File','文件'].includes(it.label))
+             if(!file?.submenu?.items?.some(it=>['New Window','新建窗口'].includes(it.label))||
+                !menu.items[0]?.submenu?.items?.some(it=>it.id==='check-for-updates'))return
+             let edits=0,recognized=0
+             for(const entry of menu.items){
+               const title=entry.label
+               const appGroup=entry===menu.items[0]
+               if(!appGroup&&!groups.has(title))continue
+               if(translate(entry))edits++
+               const windowGroup=['Window','窗口'].includes(title)
+               for(const item of entry.submenu?.items||[]){
+                 if(item.type==='separator')continue
+                 const prev=item.label
+                 if(windowGroup&&!['minimize','zoom','front','window','close'].includes(String(item.role||'').toLowerCase())&&
+                    !['Minimize','Zoom','Bring All to Front','Front','最小化','缩放','前置全部窗口','全部置于前台'].includes(prev))break
+                 if(translate(item))edits++
+                 if(windowGroup&&['Bring All to Front','Front','前置全部窗口','全部置于前台'].includes(prev))break
+                 if(['Speech','语音','Substitutions','替换','Writing Direction','书写方向'].includes(prev)){
+                   for(const sub of item.submenu?.items||[])if(translate(sub))edits++
+                 }
+               }
+               if(['文件','编辑','视图','显示','窗口'].includes(entry.label))recognized++
+             }
+             if(edits)Menu.setApplicationMenu(menu)
+             if(recognized===4&&!confirmed&&file.submenu.items.some(it=>it.label==='新建窗口')){
+               confirmed=true;report()
+             }
+           }
+           let confirmed=false
+           function sync(){try{update()}catch{}}
+           app.whenReady().then(()=>{
+             for(const ms of [100,350,750,1200,2000,3000,5000,8000])setTimeout(sync,ms).unref()
+             app.on('browser-window-created',()=>setTimeout(sync,150).unref())
+             app.on('browser-window-focus',sync)
+             // Electron's updater can change its menu between checks.
+             const loop=setInterval(sync,3500);loop.unref()
+             app.once('will-quit',()=>clearInterval(loop))
+           })
+           return true
+          }
+          END_SOURCE_1218
+          cat > labels.json <<'END_SOURCE_1218'
+          {
+            "File": "文件",
+            "Edit": "编辑",
+            "View": "视图",
+            "Window": "窗口",
+            "Workspace": "工作区",
+            "Help": "帮助",
+            "New Window": "新建窗口",
+            "Close Window": "关闭窗口",
+            "Close": "关闭",
+            "Quit": "退出",
+            "Quit Antigravity": "退出 Antigravity",
+            "Exit": "退出",
+            "Undo": "撤销",
+            "Redo": "重做",
+            "Cut": "剪切",
+            "Copy": "复制",
+            "Paste": "粘贴",
+            "Paste and Match Style": "粘贴并匹配样式",
+            "Select All": "全选",
+            "Reload": "重新加载",
+            "Force Reload": "强制重新加载",
+            "Toggle Developer Tools": "切换开发者工具",
+            "Actual Size": "实际大小",
+            "Reset Zoom": "重置缩放",
+            "Zoom": "缩放",
+            "Zoom In": "放大",
+            "Zoom Out": "缩小",
+            "Toggle Full Screen": "切换全屏",
+            "Minimize": "最小化",
+            "Maximize": "最大化",
+            "Show Window": "显示窗口",
+            "Open Antigravity": "打开 Antigravity",
+            "Connect to WSL": "连接到 WSL",
+            "Reopen Locally": "在本地重新打开",
+            "Check for Updates": "检查更新",
+            "Check for Updates...": "检查更新…",
+            "No updates available": "当前已是最新版本",
+            "Create Project": "创建项目",
+            "Command Palette": "命令面板",
+            "Docs": "官方文档",
+            "Documentation": "文档",
+            "About": "关于",
+            "About Antigravity": "关于 Antigravity",
+            "Settings": "设置",
+            "Launcher Settings...": "启动器设置...",
+            "Preferences": "偏好设置",
+            "Close Tab": "关闭标签页",
+            "Close Other Tabs": "关闭其他标签页",
+            "Close Tabs to the Left": "关闭左侧标签页",
+            "Close Tabs to the Right": "关闭右侧标签页",
+            "Rename": "重命名",
+            "Pin": "置顶",
+            "Unpin": "取消置顶",
+            "Pin This Conversation": "置顶当前对话",
+            "Unpin This Conversation": "取消置顶当前对话",
+            "Pin Project": "置顶项目",
+            "Unpin Project": "取消置顶项目",
+            "Pin Entire Project": "置顶整个项目",
+            "Unpin Entire Project": "取消置顶整个项目",
+            "Mark Unread": "标为未读",
+            "Mark Read": "标为已读",
+            "Conversation Name": "对话名称",
+            "Conversation ID": "对话 ID",
+            "Project Name": "项目名称",
+            "Split": "拆分视图",
+            "Split Right": "向右拆分",
+            "Split Down": "向下拆分",
+            "Replace with New": "替换为新对话",
+            "Remove from Split": "移出拆分视图",
+            "Stop": "停止",
+            "Archive": "归档",
+            "Delete": "删除",
+            "Restore": "恢复",
+            "Delete Permanently": "永久删除",
+            "Copy Project Name": "复制项目名称",
+            "Project Settings": "项目设置",
+            "Show in File Explorer": "在文件资源管理器中显示",
+            "Reveal in File Explorer": "在文件资源管理器中显示",
+            "Show in Finder": "在访达中显示",
+            "Reveal in Finder": "在访达中显示",
+            "Delete Project": "删除项目",
+            "Copy Image": "复制图片",
+            "Save Image": "保存图片",
+            "Save Image As...": "图片另存为...",
+            "Copy Message": "复制消息",
+            "Undo to Here": "撤销至此处",
+            "Edit Message": "编辑消息",
+            "Copy Code": "复制代码",
+            "Copy Link": "复制链接",
+            "Copy Link Address": "复制链接地址",
+            "Open Link": "打开链接",
+            "Inspect Element": "检查元素",
+            "just now": "刚刚",
+            "Just now": "刚刚",
+            "yesterday": "昨天",
+            "Yesterday": "昨天",
+            "Keep Open": "保持打开",
+            "Pin Tab": "固定标签页",
+            "Unpin Tab": "取消固定标签页",
+            "Back": "后退",
+            "Forward": "前进",
+            "Open in External Browser": "在外部浏览器中打开",
+            "Open Link in New Tab": "在新标签页中打开链接",
+            "Open Link in External Browser": "在外部浏览器中打开链接",
+            "Comment": "批注",
+            "Quote": "引用",
+            "Copy File Path": "复制文件路径",
+            "Copy File Name": "复制文件名",
+            "Copy Relative Path": "复制相对路径",
+            "Copy Path": "复制路径",
+            "Add to Chat": "添加到对话",
+            "Copy Content": "复制内容",
+            "Download File": "下载文件",
+            "Fork": "派生对话",
+            "Fork Conversation": "派生对话",
+            "Fork in Current Folder": "在当前文件夹中派生",
+            "Fork in New Git Worktree": "在新的 Git Worktree 中派生",
+            "Upload to Agent": "上传到智能体",
+            "Checking for Updates…": "正在检查更新…",
+            "Checking for Updates...": "正在检查更新…",
+            "Downloading Update...": "正在下载更新…",
+            "Download Update": "下载更新",
+            "Restart to Update": "重启并更新",
+            "Check for Updates…": "检查更新…",
+            "Learn More": "了解更多",
+            "Settings…": "设置…",
+            "New Tab": "新建标签页",
+            "Services": "服务",
+            "Hide Antigravity": "隐藏 Antigravity",
+            "Hide Others": "隐藏其他应用",
+            "Show All": "全部显示",
+            "Find": "查找",
+            "Speech": "语音",
+            "Start Speaking": "开始朗读",
+            "Stop Speaking": "停止朗读",
+            "Substitutions": "替换",
+            "Show Substitutions": "显示替换",
+            "Hide Substitutions": "隐藏替换",
+            "Smart Copy/Paste": "智能拷贝与粘贴",
+            "Smart Quotes": "智能引号",
+            "Smart Dashes": "智能破折号",
+            "Smart Links": "智能链接",
+            "Text Replacement": "文本替换",
+            "Writing Direction": "书写方向",
+            "Toggle Fullscreen": "切换全屏",
+            "Enter Full Screen": "进入全屏幕",
+            "Exit Full Screen": "退出全屏幕",
+            "Bring All to Front": "前置全部窗口",
+            "Front": "全部置于前台",
+            "Find…": "查找…",
+            "Find...": "查找…",
+            "Help Center": "帮助中心",
+            "Show Spelling and Grammar": "显示拼写和语法",
+            "Spelling and Grammar": "拼写和语法",
+            "Show Previous Tab": "显示上一个标签页",
+            "Show Next Tab": "显示下一个标签页",
+            "Move Tab to New Window": "将标签页移到新窗口",
+            "Merge All Windows": "合并所有窗口",
+            "Close Other Windows": "关闭其他窗口",
+            "Show Tab Bar": "显示标签栏",
+            "Hide Tab Bar": "隐藏标签栏",
+            "Move & Resize": "移动并调整大小",
+            "Fill": "填充",
+            "Center": "居中",
+            "Search": "搜索",
+            "Find in Page": "在页面中查找",
+            "Open Debug Console": "打开调试控制台",
+            "Toggle Debug Console": "切换调试控制台",
+            "New Conversation": "新建对话",
+            "Close All": "全部关闭",
+            "Select Previous Tab": "选择上一个标签页",
+            "Select Next Tab": "选择下一个标签页",
+            "Learn More...": "了解更多…"
+          }
+          END_SOURCE_1218
+          cat > LICENSE-keinx.txt <<'END_SOURCE_1218'
+          MIT License
+          
+          Copyright (c) 2026 Keinx
+          
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+          
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+          
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          END_SOURCE_1218
+          cat > test.cjs <<'END_SOURCE_1218'
+          const assert=require('node:assert/strict'),vm=require('node:vm')
+          const {EventEmitter}=require('node:events')
+          const setup=require('./menu.cjs')
+          const labels=require('./labels.json')
+          const calls=[]
+          function make(title,list){return {label:title,submenu:{items:list.map(i=>typeof i==='string'?{label:i}:i)}}}
+          const check={label:'Check for Updates',id:'check-for-updates',click:it=>calls.push(it.label)}
+          const menu={items:[make('Antigravity',['About Antigravity',check,'Services','Quit Antigravity']),make('File',['New Window','Close Window']),make('Edit',['Copy','Undo','Paste']),make('View',[{label:'Zoom In',role:'zoomin',accelerator:'Cmd+Plus'},'Toggle Full Screen']),make('Window',['Zoom','Minimize','Bring All to Front','New Window'])]}
+          const app=new EventEmitter()
+          Object.assign(app,{getName:()=>'Antigravity',getVersion:()=>'2.41.2',whenReady:()=>({then:cb=>cb()})})
+          let notices=0,changes=0,tick
+          const env={process:{platform:'darwin'},setTimeout(){return {unref(){}}},setInterval(fn){tick=fn;return {unref(){}}}}
+          const test=vm.runInNewContext('('+setup+')',env,{timeout:1000})
+          const Menu={getApplicationMenu:()=>menu,setApplicationMenu:m=>{assert.equal(m,menu);changes++}}
+          assert.ok(test({app,Menu},labels,()=>notices++))
+          const file=menu.items[1].submenu.items
+          const newWindow=file.shift()
+          tick()
+          assert.equal(changes,0)
+          assert.deepEqual(menu.items.map(i=>i.label),['Antigravity','File','Edit','View','Window'])
+          file.unshift(newWindow)
+          tick();tick()
+          assert.equal(file[0].label,'新建窗口')
+          assert.deepEqual(menu.items.map(i=>i.label),['Antigravity','文件','编辑','视图','窗口'])
+          assert.equal(menu.items.at(-1).submenu.items.at(-1).label,'New Window')
+          assert.equal(menu.items[3].submenu.items[0].accelerator,'Cmd+Plus')
+          assert.equal(changes,1)
+          assert.equal(notices,1)
+          check.click(check)
+          for(const label of ['Checking for Updates...','Downloading Update...','Restart to Update']){
+           check.label=label;tick();assert.equal(check.label,labels[label]);check.click(check)
+          }
+          assert.deepEqual(calls,['Check for Updates','Restart to Update'])
+          app.getVersion=()=>'2.38.0'
+          assert.equal(test({app,Menu},labels,()=>{}),false)
+          console.log('PASS five native groups, updater states, title protection, shortcuts and version gate')
+          END_SOURCE_1218
+          
+          node test.cjs
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 'https://storage.googleapis.com/antigravity-public/antigravity-hub/2.41.2-6477684595884032/darwin-x64/Antigravity.dmg' -o ag.dmg
+          echo '18c735daf23004de439f34e839d83bebf55139a1a8c7cabcfde39b96d5ec02cf  ag.dmg' | shasum -a 256 -c -
+          mkdir mount-ag
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount-ag" ag.dmg
+          trap 'hdiutil detach "$PWD/mount-ag"' EXIT
+          app="$PWD/mount-ag/Antigravity.app"
+          codesign --verify --strict --deep '-R=identifier "com.google.antigravity" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "$app"
+          spctl --assess --type execute "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = 2.41.2
+          cd "$app/Contents"
+          echo 'e15441600d9bcd1e4237c83eed0981a77425f7ff1a51335685e08fb82e8bfe63  Resources/app.asar' | shasum -a 256 -c -
+          cd "$RUNNER_TEMP"
+          echo 'PASS original Google signature, Gatekeeper and pinned Intel resources. No login or translated workspace checked.'
