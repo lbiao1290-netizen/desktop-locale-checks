@@ -1,0 +1,154 @@
+name: Apple build and locale restore checks
+on:
+  push:
+    branches: [qa/m-series-1218]
+permissions: {}
+jobs:
+  codex-arm64:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    timeout-minutes: 15
+    env:
+      PROFILE: localized
+    steps:
+      - name: Verify original signature, apply language, launch and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          case "$(sw_vers -productVersion | cut -d. -f1)" in 15|26) ;; *) exit 1 ;; esac
+          echo "CHECK Apple macOS $(sw_vers -productVersion)"
+          cd "$RUNNER_TEMP"
+          mkdir codex-acceptance
+          cd codex-acceptance
+          echo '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' | base64 -D > zh.zip
+          echo '6bc303456357585679d6003db9343a20ff95e45b8376bc45aaf17b84f1ce2574  zh.zip' | shasum -a 256 -c -
+          ditto -xk zh.zip .
+          test -x Codex-Mac/Codex.command
+          echo 'c06535b3a7a1d4ed8f01428ab5d0d8622b273898ec1eeecf5a3eb84575c93702  Codex-Mac/Codex.command' | shasum -a 256 -c -
+          zsh -fn Codex-Mac/Codex.command
+          curl --proto '=https' --proto-redir '=https' --max-time 260 --retry 2 -fsSL 'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg' -o original.dmg
+          echo '198498370d7babd1963b1883ae74c389fbe76d392df0d0206a7e685693998e46  original.dmg' | shasum -a 256 -c -
+          mkdir mount
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount" original.dmg
+          trap 'hdiutil detach "$PWD/mount"' EXIT
+          mkdir -p "$HOME/Applications"
+          app="$HOME/Applications/ChatGPT.app"
+          test ! -e "$app"
+          test ! -e /Applications/ChatGPT.app
+          ditto mount/ChatGPT.app "$app"
+          verify(){
+           codesign --verify --deep --strict --all-architectures '-R=anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+           test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "26.1215.22330"
+           lipo "$app/Contents/MacOS/ChatGPT" -verify_arch arm64
+          }
+          verify
+          echo 'PASS signature, Apple build 26.1215.22330'
+          spctl --assess --type execute "$app"
+          echo 'PASS stock app Gatekeeper assessment'
+          export CODEX_HOME="$(mktemp -d "$HOME/yz-ci-XXXXXXXX")"
+          python3 - <<'CHECK'
+          from pathlib import Path
+          script=Path('Codex-Mac/Codex.command').read_text()
+          body=script.split("'YUNZHAN_MAC_END'\n",1)[1].split('function showMac(){',1)[0]
+          assert 'function transaction(' in body and 'function macAdapter()' in body
+          Path('check.js').write_text(body)
+          CHECK
+          cat >> check.js <<'JS'
+          function run(argv){
+           const io=macAdapter()
+           if(!io.dir.includes('/yz-ci-'))throw Error('unexpected profile')
+           const c=io.client()
+           if(!decide(c)||c.cpu!=='arm64'||c.version!=='26.1215.22330')throw Error('wrong client or invalid signature')
+           const read=()=>({config:io.read('config'),record:io.read('record')})
+           const set=()=>transaction(io,'install',read())
+           const reset=()=>transaction(io,'restore',read())
+           const chinese=()=>locale(parseConfig(io.read('config')||''))==='zh-CN'
+           const original='[desktop]\nlocaleOverride = "en-US"\n# keep\n'
+           if(argv[0]==='finish'){
+            if(!chinese())throw Error('client did not keep preference')
+            reset()
+            if(locale(parseConfig(io.read('config')))!=='en-US'||read().record!==null)throw Error('restore after launch failed')
+            return 'PASS preference persisted through app launch and restored original locale'
+           }
+           if(read().config!==null||read().record!==null)throw Error('not a fresh directory')
+           for(const s of [null,original,'# settings\n[desktop]\nzoom = 2\n']){
+            if(s!==null)io.write('config',null,s)
+            set()
+            if(!chinese()||read().record===null)throw Error('language')
+            const r=read()
+            set()
+            if(r.config!==read().config||r.record!==read().record)throw Error('repeat')
+            reset();reset()
+            if(read().config!==s||read().record!==null)throw Error('restore')
+            if(s!==null)io.write('config',s,null)
+           }
+           io.write('config',null,original)
+           set()
+           return 'PASS native JXA install, repeat, three exact restores and previous language'
+          }
+          JS
+          if [ "$PROFILE" = localized ]; then
+           /usr/bin/osascript -l JavaScript check.js prepare
+          else
+           test "$PROFILE" = baseline
+           test ! -e "$CODEX_HOME/config.toml"
+           echo 'PASS control, no preferences set'
+          fi
+          echo 'CHECK isolated client launch without login'
+          cat > window.swift <<'SWIFT'
+          import AppKit
+          import Foundation
+          import Darwin
+          setbuf(stdout,nil)
+          let app = NSHomeDirectory()+"/Applications/ChatGPT.app"
+          let config=NSWorkspace.OpenConfiguration()
+          config.environment=["CODEX_HOME":ProcessInfo.processInfo.environment["CODEX_HOME"]!]
+          config.createsNewApplicationInstance=true
+          var target:NSRunningApplication?
+          func fail(_ s:String)->Never {print("FAIL "+s);exit(1)}
+          NSWorkspace.shared.openApplication(at:URL(fileURLWithPath:app),configuration:config){ task,error in
+           if error != nil {fail("open")}
+           target=task
+          }
+          func wait(){ RunLoop.current.run(until:Date().addingTimeInterval(1)) }
+          for _ in 0..<70{ if target?.isFinishedLaunching==true {break};wait() }
+          guard let active=target,active.isFinishedLaunching,active.bundleURL?.standardizedFileURL.path==app else { fail("launch path") }
+          var visible=false
+          for _ in 0..<24 {
+           if active.isTerminated {fail("exited early")}
+           let ws=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+           for w in ws where (w[kCGWindowOwnerPID as String] as? Int32)==active.processIdentifier && (w[kCGWindowLayer as String] as? Int)==0 {
+            if let dims=w[kCGWindowBounds as String] as? [String:Double], (dims["Width"] ?? 0)>=320 && (dims["Height"] ?? 0)>=260 {visible=true}
+           }
+           wait()
+          }
+          guard visible else{fail("window not seen")}
+          print("PASS original app visible, stable for 24 seconds")
+          guard !active.isTerminated else {fail("unexpected exit")}
+          func gone()->Bool {
+           return active.isTerminated || NSRunningApplication(processIdentifier:active.processIdentifier)==nil
+          }
+          print("CHECK AppKit terminate requested",active.terminate())
+          for _ in 0..<45 {wait();if gone(){print("PASS AppKit quit");exit(0)}}
+          // Only request SIGTERM for the original app in this disposable CI user's Applications directory.
+          // Do not click prompts, alter preferences, send keystrokes or force quit.
+          guard let current=NSRunningApplication(processIdentifier:active.processIdentifier),current.bundleURL?.standardizedFileURL.path==app,current.bundleIdentifier=="com.openai.codex" else {fail("identity changed")}
+          print("CHECK AppKit timeout, requesting SIGTERM on CI instance")
+          guard Darwin.kill(current.processIdentifier,SIGTERM)==0 else{fail("terminate request")}
+          for _ in 0..<35 {wait();if gone(){print("PASS CI SIGTERM exit");exit(0)}}
+          fail("CI termination timeout")
+          SWIFT
+          swiftc window.swift -o window
+          ./window
+          if [ "$PROFILE" = localized ]; then
+           /usr/bin/osascript -l JavaScript check.js finish
+          fi
+          verify
+          diff -qr mount/ChatGPT.app "$app" >/dev/null
+          echo 'PASS app bundle unchanged, signature retained'
+          echo 'PASS FINAL Apple 26.1215.22330'
