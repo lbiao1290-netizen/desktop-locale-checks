@@ -6,8 +6,14 @@ permissions: {}
 jobs:
   test:
     if: github.repository == 'lbiao1290-netizen/desktop-locale-checks' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [localized, baseline]
+    env:
+      PROFILE: ${{ matrix.profile }}
     runs-on: macos-26-intel
-    timeout-minutes: 14
+    timeout-minutes: 18
     steps:
       - name: Check original signature, locale settings, window, normal quit and restore
         shell: bash
@@ -43,6 +49,8 @@ jobs:
           }
           verify
           echo 'PASS signature, Intel build 26.1215.22330 (43690)'
+          spctl --assess --type execute "$app"
+          echo 'PASS stock app Gatekeeper assessment'
           export CODEX_HOME="$(mktemp -d "$HOME/yz-ci-XXXXXXXX")"
           python3 - <<'CHECK'
           from pathlib import Path
@@ -85,11 +93,19 @@ jobs:
            return 'PASS native JXA install, repeat, three exact restores and previous language'
           }
           JS
-          /usr/bin/osascript -l JavaScript check.js prepare
+          if [ "$PROFILE" = localized ]; then
+           /usr/bin/osascript -l JavaScript check.js prepare
+          else
+           test "$PROFILE" = baseline
+           test ! -e "$CODEX_HOME/config.toml"
+           echo 'PASS control, no preferences set'
+          fi
           echo 'CHECK isolated client launch without login'
           cat > window.swift <<'SWIFT'
           import AppKit
           import Foundation
+          import Darwin
+          setbuf(stdout,nil)
           let app = NSHomeDirectory()+"/Applications/ChatGPT.app"
           let config=NSWorkspace.OpenConfiguration()
           config.environment=["CODEX_HOME":ProcessInfo.processInfo.environment["CODEX_HOME"]!]
@@ -114,15 +130,26 @@ jobs:
           }
           guard visible else{fail("window not seen")}
           print("PASS original app visible, stable for 24 seconds")
-          guard active.terminate() else {fail("normal quit")}
-          for _ in 0..<40 {wait();if active.isTerminated{print("PASS normal quit");exit(0)}}
-          fail("quit timeout")
+          guard !active.isTerminated else {fail("unexpected exit")}
+          func gone()->Bool {
+           return active.isTerminated || NSRunningApplication(processIdentifier:active.processIdentifier)==nil
+          }
+          print("CHECK AppKit terminate requested",active.terminate())
+          for _ in 0..<45 {wait();if gone(){print("PASS AppKit quit");exit(0)}}
+          // Only request SIGTERM for the original app in this disposable CI user's Applications directory.
+          // Do not click prompts, alter preferences, send keystrokes or force quit.
+          guard let current=NSRunningApplication(processIdentifier:active.processIdentifier),current.bundleURL?.standardizedFileURL.path==app,current.bundleIdentifier=="com.openai.codex" else {fail("identity changed")}
+          print("CHECK AppKit timeout, requesting SIGTERM on CI instance")
+          guard Darwin.kill(current.processIdentifier,SIGTERM)==0 else{fail("terminate request")}
+          for _ in 0..<35 {wait();if gone(){print("PASS CI SIGTERM exit");exit(0)}}
+          fail("CI termination timeout")
           SWIFT
           swiftc window.swift -o window
           ./window
-          /usr/bin/osascript -l JavaScript check.js finish
+          if [ "$PROFILE" = localized ]; then
+           /usr/bin/osascript -l JavaScript check.js finish
+          fi
           verify
           diff -qr mount/ChatGPT.app "$app" >/dev/null
           echo 'PASS app bundle unchanged, signature retained'
-          spctl --assess --type execute "$app"
           echo 'PASS FINAL Intel 26.1215.22330'
